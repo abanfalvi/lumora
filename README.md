@@ -13,6 +13,19 @@ Models are served through [OpenRouter](https://openrouter.ai/) and traced in
 > Prompts, agent boundaries and guardrails are still changing, and the Monetization department is
 > planned but not wired up.
 
+## Setup
+
+Requires [uv](https://docs.astral.sh/uv/), Docker (for Postgres) and a `.env` file with your API keys.
+
+```
+uv sync                      # create .venv from uv.lock (includes pytest)
+docker compose up -d         # start Postgres
+uv run influencer_agency     # open the chat UI
+uv run pytest                # run the tests
+```
+
+Add `--group notebook` to `uv sync` for Jupyter support. Use `uv add <package>` to add a dependency.
+
 ## How it works
 
 ```
