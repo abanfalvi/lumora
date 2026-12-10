@@ -25,6 +25,41 @@ structured_model = skill_converter_model.with_structured_output(SkillSchema).wit
     skill_converter_fallback_model_2.with_structured_output(SkillSchema),
 ])
 
+class SkillDraft(BaseModel):
+    skill_name: str
+    skill_content: str
+
+draft_model = skill_converter_model.with_structured_output(SkillDraft).with_fallbacks([
+    skill_converter_fallback_model_1.with_structured_output(SkillDraft),
+    skill_converter_fallback_model_2.with_structured_output(SkillDraft),
+])
+
+async def draft_skill(agent_name: str, agent_role: str, request: str) -> SkillDraft:
+    "Write a skill file for `agent_name` from a person's description of what it should do (used by the web app's skill creator)."
+    prompt = f"""
+    Write a SKILL.md for the {agent_role} agent (`{agent_name}`) of an AI influencer
+    agency, based on the request below. The agent loads the skill on its next runs.
+
+    Return your answer in the predefined schema. When creating the skill content,
+    make sure to follow the latest best practices of writing SKILL files:
+    - skill_content must start with YAML frontmatter delimited by "---" lines,
+      containing at minimum a `name` field and a `description` field.
+    - `description` must explain both what the skill does and when to use it.
+    - Follow the frontmatter with a Markdown body (starting with a `# Title`)
+      describing the workflow: when to use it, the steps, and the checks to run.
+
+    The skill must be universal: it must apply to every influencer the agency runs,
+    so don't name a specific influencer unless the request explicitly asks for it.
+
+    Keep the skill name short, uppercase, and underscore_separated (no spaces),
+    since it is used as the filename; use the same value for the frontmatter `name`.
+
+    Request: {request}
+    """
+    draft = await draft_model.ainvoke(prompt)
+    draft.skill_name = draft.skill_name.strip().upper().replace(" ", "_")
+    return draft
+
 def convert_to_skill(current_influencer: str | None, department_name: Literal["persona_identity", "content_production", "engagement_community"], store) -> None:    
     successful_traces = store.search((department_name, current_influencer, "auditing"), filter={"type": "success"})
 

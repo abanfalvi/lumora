@@ -26,6 +26,28 @@ uv run pytest                # run the tests
 
 Add `--group notebook` to `uv sync` for Jupyter support. Use `uv add <package>` to add a dependency.
 
+### Web app (Lumora)
+
+A FastAPI backend ([src/api/](src/api/)) and a React frontend ([frontend/](frontend/)) that replace the
+terminal UI. Needs Node 20+. Each influencer is a project with its own chats. Every chat is its own
+orchestrator thread, and the influencer's first sample image is used as its avatar. **Context** opens
+the skills page, where you can add, edit or delete each specialist's skills, or have an agent draft one.
+
+```
+# development: two terminals, open http://localhost:5173
+uv run uvicorn src.api.main:app --reload   # API on :8000 (run from the project root)
+cd frontend && npm install && npm run dev  # Vite proxies /api to :8000
+
+# single server: build the frontend once, then one command serves everything on :8000
+cd frontend && npm run build
+uv run lumora                              # --port, --host, --reload are optional
+```
+
+Creating an influencer in the web app only makes a project (a working name and an optional brief). The
+persona is designed in a chat, and the project is linked to the persona folder that the Character Design
+agent creates. Persona folders that already exist show up as projects automatically. The daily
+scheduler is not part of the web app.
+
 ## How it works
 
 ```
@@ -175,7 +197,9 @@ src/
 │                        CALENDAR.json, CONTENT_STRATEGY.md, img/, social_contents/
 ├── memory_store.py      shared Postgres store
 ├── models.py            model per role, fallbacks, Opik setup
+├── api/                 FastAPI backend for the web app (influencer projects, chats, skills)
 └── cli/                 terminal chat UI, sessions, scheduling
+frontend/                React + Vite web app (Lumora)
 ```
 
 Each agent folder holds its `SYSTEM_PROMPT.md`, `agent.py`, `tools.py` and `state.py`. Specialists may

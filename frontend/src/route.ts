@@ -1,0 +1,40 @@
+import { useEffect, useState } from "react";
+
+/** Hash routes, so a reload keeps the view and the backend can serve the build as static files. */
+export type Route =
+  | { view: "home" }
+  | { view: "chat"; id: number }
+  | { view: "skills" };
+
+export function parseRoute(hash: string): Route {
+  const [, view, id] = hash.replace(/^#/, "").split("/");
+  const numericId = Number(id);
+  if (view === "chat" && Number.isInteger(numericId)) return { view, id: numericId };
+  if (view === "skills") return { view };
+  return { view: "home" };
+}
+
+export function href(route: Route): string {
+  switch (route.view) {
+    case "home":
+      return "#/";
+    case "skills":
+      return "#/skills";
+    default:
+      return `#/${route.view}/${route.id}`;
+  }
+}
+
+export function navigate(route: Route): void {
+  window.location.hash = href(route);
+}
+
+export function useRoute(): Route {
+  const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  useEffect(() => {
+    const onChange = () => setRoute(parseRoute(window.location.hash));
+    window.addEventListener("hashchange", onChange);
+    return () => window.removeEventListener("hashchange", onChange);
+  }, []);
+  return route;
+}

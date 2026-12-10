@@ -42,6 +42,7 @@ dev = [
 
 [project.scripts]
 influencer_agency = "src.cli.main:app"
+lumora = "src.api.server:run"
 
 [build-system]
 requires = ["setuptools>=68"]

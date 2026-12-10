@@ -49,3 +49,5 @@ Thumbs.db
 
 # Jupyter checkpoints
 .ipynb_checkpoints/
+
+assets/PROJECT.md
