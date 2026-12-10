@@ -226,7 +226,7 @@ details.activity code { display: block; margin: 0.35rem 0 0 1.3rem; white-space:
 .picker { position: relative; flex-shrink: 0; align-self: center; }
 .picker-button {
   display: inline-flex; align-items: center; gap: 0.45rem; max-width: 200px;
-  padding: 0.35rem 0.6rem; border: none; border-radius: 8px; background: none;
+  padding: 0.2rem 0.3rem; border: none; border-radius: 8px; background: none;
   color: var(--text); font-weight: 500; cursor: pointer;
 }
 .picker-button:hover, .picker-button[aria-expanded="true"] { background: var(--surface-hover); }

@@ -1,13 +1,38 @@
+import asyncio
 import frontmatter, os
 from typing import List
 from pathlib import Path
 import sqlite3, aiosqlite
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 
+class LazyLoopSqliteSaver(AsyncSqliteSaver):
+    """AsyncSqliteSaver that binds to the event loop on first use instead of at construction.
+
+    The stock saver calls asyncio.get_running_loop() in __init__, so it can only be created inside
+    a running loop. The content production agents are built at import time, which may happen
+    before any loop exists (e.g. when a test imports them). Every async method awaits setup()
+    first, so capturing the loop there ties the saver to the loop that actually drives it."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        # Mirrors AsyncSqliteSaver.__init__ minus the get_running_loop() call.
+        BaseCheckpointSaver.__init__(self)
+        self.jsonplus_serde = JsonPlusSerializer()
+        self.conn = conn
+        self.lock = asyncio.Lock()
+        self.loop = None
+        self.is_setup = False
+
+    async def setup(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        await super().setup()
+
+
 conn = aiosqlite.connect("./checkpoints/content_production.db", check_same_thread=False)
-checkpointer = AsyncSqliteSaver(conn)
+checkpointer = LazyLoopSqliteSaver(conn)
 
 
 async def close_checkpointer() -> None:

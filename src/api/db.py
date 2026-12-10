@@ -44,7 +44,7 @@ def init_db() -> None:
 
 
 def _blurb(slug: str | None) -> str:
-    """The archetype line from CHARACTER.md, the same blurb the CLI shows."""
+    """The archetype line from CHARACTER.md."""
     if not slug:
         return ""
     path = INFLUENCERS_DIR / slug / "CHARACTER.md"
@@ -56,7 +56,7 @@ def _blurb(slug: str | None) -> str:
 
 def import_existing_influencers() -> None:
     """Give every persona folder that has no project yet one of its own, so
-    influencers created before the web app (or from the CLI) show up."""
+    influencers created before the web app show up."""
     if not INFLUENCERS_DIR.exists():
         return
     with connect() as conn:

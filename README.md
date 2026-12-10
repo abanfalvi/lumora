@@ -20,7 +20,7 @@ Requires [uv](https://docs.astral.sh/uv/), Docker (for Postgres) and a `.env` fi
 ```
 uv sync                      # create .venv from uv.lock (includes pytest)
 docker compose up -d         # start Postgres
-uv run influencer_agency     # open the chat UI
+uv run lumora                # start the web app (see below)
 uv run pytest                # run the tests
 ```
 
@@ -28,8 +28,7 @@ Add `--group notebook` to `uv sync` for Jupyter support. Use `uv add <package>` 
 
 ### Web app (Lumora)
 
-A FastAPI backend ([src/api/](src/api/)) and a React frontend ([frontend/](frontend/)) that replace the
-terminal UI. Needs Node 20+. Each influencer is a project with its own chats. Every chat is its own
+A FastAPI backend ([src/api/](src/api/)) and a React frontend ([frontend/](frontend/)). Needs Node 20+. Each influencer is a project with its own chats. Every chat is its own
 orchestrator thread, and the influencer's first sample image is used as its avatar. **Context** opens
 the skills page, where you can add, edit or delete each specialist's skills, or have an agent draft one.
 
@@ -45,8 +44,7 @@ uv run lumora                              # --port, --host, --reload are option
 
 Creating an influencer in the web app only makes a project (a working name and an optional brief). The
 persona is designed in a chat, and the project is linked to the persona folder that the Character Design
-agent creates. Persona folders that already exist show up as projects automatically. The daily
-scheduler is not part of the web app.
+agent creates. Persona folders that already exist show up as projects automatically.
 
 ## How it works
 
@@ -144,10 +142,6 @@ planning request goes to the strategist and stops. Only an explicit "produce" in
 production, publishing and auditing. Only one production request is ever in flight, and any email
 addresses in Buffer account data are redacted before the model sees them.
 
-**Autonomous mode.** The orchestrator can set up a daily OS-level scheduled task that runs a
-non-interactive turn ("create today's posts and publish or schedule them") through the same orchestrator.
-Posting then needs no one in the chat.
-
 ### Engagement & Community: insights and replies
 
 One agent with two modes:
@@ -197,8 +191,7 @@ src/
 │                        CALENDAR.json, CONTENT_STRATEGY.md, img/, social_contents/
 ├── memory_store.py      shared Postgres store
 ├── models.py            model per role, fallbacks, Opik setup
-├── api/                 FastAPI backend for the web app (influencer projects, chats, skills)
-└── cli/                 terminal chat UI, sessions, scheduling
+└── api/                 FastAPI backend for the web app (influencer projects, chats, skills)
 frontend/                React + Vite web app (Lumora)
 ```
 

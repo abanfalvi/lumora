@@ -10,7 +10,6 @@ from openrouter import OpenRouter, utils
 from pydantic import BaseModel, Field
 from datetime import date
 
-from ..cli.task_scheduler import set_daily_schedule, get_schedule_status, delete_schedule
 from ..agents.utils import sum_usage, log_token_usage
 
 load_dotenv()
@@ -235,39 +234,6 @@ class AgentTools:
         )
         
         return result["messages"][-1].content
-
-    @tool
-    def manage_content_schedule(action: Literal["set", "status", "remove"], runtime: ToolRuntime[None, OrchestratorState], time: str = "") -> str:
-        """Manage the OS-level daily schedule that runs content production unattended.
-
-        This controls whether/when the agency automatically produces and publishes
-        content once a day without anyone instructing you to — it does not itself
-        produce content. Use "status" to check what's currently scheduled before
-        assuming none exists. Confirm with the user before "remove", the same way
-        you'd confirm before overwriting an active influencer — turning off automatic
-        posting is easy to do accidentally and not obviously reversible from the
-        user's side without asking you again.
-
-        Args:
-            action: "set" to create or change the daily run time, "status" to report
-                the current schedule, "remove" to turn off automatic posting.
-            time: Required when action is "set" — 24-hour "HH:MM" (e.g. "14:30" for
-                2:30 PM). Ignored for "status" and "remove".
-
-        Returns:
-            A human-readable confirmation or status string to relay to the user.
-        """
-        if action == "set":
-            if not time:
-                return 'A time is required to set the schedule (24-hour "HH:MM", e.g. "14:30").'
-            try:
-                return set_daily_schedule(time)
-            except ValueError as exc:
-                return str(exc)
-        elif action == "status":
-            return get_schedule_status()
-        else:
-            return delete_schedule()
 
     @tool
     def read_persona_info(identity: Literal["CHARACTER", "PERSONALITY", "BACKSTORY"], runtime: ToolRuntime[None, OrchestratorState]) -> str:

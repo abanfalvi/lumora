@@ -1,7 +1,6 @@
 """Deterministic unit tests for the Content Production Manager's own tools
 and routing config — no LLM call involved, so these should be fast and
-100% reproducible (see tests/cli/test_tui_send_message.py for the other
-layer: mocking the agent itself to test orchestration behavior)."""
+100% reproducible."""
 import json
 from pathlib import Path
 

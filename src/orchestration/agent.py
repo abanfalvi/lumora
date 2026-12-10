@@ -38,7 +38,6 @@ all_tools = [
     AgentTools.submit_persona_review,
     AgentTools.read_persona_info,
     AgentTools.call_response_engagement_agent,
-    AgentTools.manage_content_schedule,
 ]
 
 async def build_orchestrator():
