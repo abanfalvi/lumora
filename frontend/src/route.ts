@@ -4,13 +4,14 @@ import { useEffect, useState } from "react";
 export type Route =
   | { view: "home" }
   | { view: "chat"; id: number }
-  | { view: "skills" };
+  | { view: "skills" }
+  | { view: "models" };
 
 export function parseRoute(hash: string): Route {
   const [, view, id] = hash.replace(/^#/, "").split("/");
   const numericId = Number(id);
   if (view === "chat" && Number.isInteger(numericId)) return { view, id: numericId };
-  if (view === "skills") return { view };
+  if (view === "skills" || view === "models") return { view };
   return { view: "home" };
 }
 
@@ -20,6 +21,8 @@ export function href(route: Route): string {
       return "#/";
     case "skills":
       return "#/skills";
+    case "models":
+      return "#/models";
     default:
       return `#/${route.view}/${route.id}`;
   }

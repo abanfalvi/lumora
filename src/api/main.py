@@ -10,6 +10,7 @@ load_dotenv()
 
 from . import db  # noqa: E402
 from .chat import router as chat_router  # noqa: E402
+from .models import router as models_router  # noqa: E402
 from .skills import router as skills_router  # noqa: E402
 
 
@@ -34,6 +35,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Lumora — AI Influencer Agency", lifespan=lifespan)
 app.include_router(chat_router)
 app.include_router(skills_router)
+app.include_router(models_router)
 
 
 @app.get("/api/health")

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, FlaskConical, PanelLeft, Plus, Search, Sparkles, SquarePen, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Cpu, FlaskConical, PanelLeft, Plus, Search, Sparkles, SquarePen, X } from "lucide-react";
 import { href, type Route } from "../route";
 import type { Chat, Influencer } from "../types";
 import { InfluencerList } from "./InfluencerList";
@@ -92,6 +92,9 @@ export function Sidebar({
             </li>
           </ul>
         )}
+        <a className={`nav-item ${route.view === "models" ? "active" : ""}`} href={href({ view: "models" })}>
+          <Cpu size={18} /> Models
+        </a>
       </nav>
 
       <div className="sidebar-section">

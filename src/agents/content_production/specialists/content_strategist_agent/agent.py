@@ -2,15 +2,15 @@
 # Aim: Design the content calendar to follow
 
 from dotenv import load_dotenv
-from typing import Any, Callable
-from opik.integrations.langchain import OpikTracer, track_langgraph
+from pathlib import Path
+from typing import Callable
 
-from langchain_openrouter import ChatOpenRouter
 from langchain.agents import create_agent
 from langchain.agents.middleware import wrap_model_call, ModelFallbackMiddleware
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 
-from .....models import CONTENT_CALENDAR_AGENT, PERSONA_FALLBACK_MODEL_1, PERSONA_FALLBACK_MODEL_2
+from .....models import chat_model, fallback_models
+from .....tracing import prompt_link, track, versioned_prompt
 from .tools import AgentTools
 from .state import ContentPlanningState
 from ...utils import checkpointer
@@ -18,19 +18,15 @@ from .....memory_store import shared_memory_store
 
 load_dotenv()
 
-content_strategist_model = ChatOpenRouter(
-    model=CONTENT_CALENDAR_AGENT,
+content_strategist_model = chat_model(
+    "everyday",
     temperature=0.5,
     max_tokens=4096
 )
 
-model_fallback = ModelFallbackMiddleware(
-    ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_1),
-    ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_2),
-)
+model_fallback = ModelFallbackMiddleware(*fallback_models("everyday"))
 
-with open(r"src\agents\content_production\specialists\content_strategist_agent\SYSTEM_PROMPT.md", "r") as f:
-    SYSTEM_PROMPT = f.read()
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("content_strategist/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
 
 all_tools = [
     AgentTools.add_calendar_entry,
@@ -86,11 +82,11 @@ content_strategist_agent = create_agent(
     model=content_strategist_model,
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
-    middleware=[model_fallback],
+    middleware=[prompt_link(SYSTEM_PROMPT_VERSION), model_fallback],
+    name="content_strategist_agent",
     state_schema=ContentPlanningState,
     checkpointer=checkpointer,
     store=shared_memory_store
 )
 
-opik_tracer = OpikTracer()
-content_strategist_agent = track_langgraph(content_strategist_agent, opik_tracer)
+content_strategist_agent = track(content_strategist_agent)

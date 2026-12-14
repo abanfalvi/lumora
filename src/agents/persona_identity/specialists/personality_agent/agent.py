@@ -2,18 +2,18 @@
 # Aim: Design the personality and set the voice for the influencer
 
 from dotenv import load_dotenv
-from typing import Any
+from pathlib import Path
 import os
-from opik.integrations.langchain import OpikTracer, track_langgraph
 
-from langchain_openrouter import ChatOpenRouter
 from langchain.agents import create_agent
 from langchain.agents.middleware import dynamic_prompt
 from langchain.agents.middleware.types import ModelRequest
 
 from langchain.agents.middleware import ToolErrorMiddleware, ModelFallbackMiddleware
 
-from .....models import PERSONALITY_AGENT, MIMO_FALLBACK_MODEL
+from .....models import chat_model, fallback_models
+from .....tracing import prompt_link, track, versioned_prompt
+from ....send_backs import reset_send_backs
 from .tools import AgentTools
 from .state import PersonalityState
 from ...utils import checkpointer, on_tool_error, verify_artifact, render_available_skills
@@ -21,19 +21,16 @@ from .....memory_store import shared_memory_store
 
 load_dotenv()
 
-personality_model = ChatOpenRouter(
-    model=PERSONALITY_AGENT,
+personality_model = chat_model(
+    "multimodal",
     temperature=0.4,
     max_tokens=4096,
     frequency_penalty=0.3
 )
 
-model_fallback = ModelFallbackMiddleware(
-    ChatOpenRouter(model=MIMO_FALLBACK_MODEL),
-)
+model_fallback = ModelFallbackMiddleware(*fallback_models("multimodal"))
 
-with open(r"src\agents\persona_identity\specialists\personality_agent\SYSTEM_PROMPT.md", "r") as f:
-    SYSTEM_PROMPT = f.read()
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("personality_agent/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
 
 SKILLS_PATH = r"src\agents\persona_identity\specialists\personality_agent\skills"
 
@@ -69,15 +66,17 @@ personality_agent = create_agent(
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
     middleware=[
-        inject_character_design, 
+        prompt_link(SYSTEM_PROMPT_VERSION),
+        reset_send_backs,
+        inject_character_design,
         ToolErrorMiddleware(on_error=on_tool_error, tools=["append_content", "edit_influencer_personality"]), 
         model_fallback,
         verify_artifact
     ],
+    name="personality_agent",
     state_schema=PersonalityState,
     checkpointer=checkpointer,
     store=shared_memory_store,
 )
 
-opik_tracer = OpikTracer()
-personality_agent = track_langgraph(personality_agent, opik_tracer)
+personality_agent = track(personality_agent)

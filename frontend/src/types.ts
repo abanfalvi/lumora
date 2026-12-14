@@ -26,10 +26,51 @@ export type ChatItem =
   | { type: "step"; name: string }
   | { type: "error"; message: string };
 
+export type ProfileKey = "CHARACTER" | "PERSONALITY" | "BACKSTORY";
+
+export interface ReviewProfile {
+  key: ProfileKey;
+  /** Approved in an earlier round of this review. */
+  approved: boolean;
+  /** The profile's summary: a list of phrases per field. */
+  fields: Record<string, string[]>;
+}
+
+/** A new persona waiting for the user's verdict. */
+export interface PersonaReview {
+  /** Changes with every round of review. */
+  id: string;
+  influencer_name: string;
+  profiles: ReviewProfile[];
+  images: string[];
+}
+
 export type StreamEvent =
   | ChatItem
   | { type: "influencer_linked"; slug: string }
   | { type: "done" };
+
+export interface ModelOption {
+  id: string;
+  name: string;
+  /** Ready to show, e.g. "$0.15 / 1M tokens". Null where OpenRouter lists none. */
+  price: { input: string | null; output: string | null } | null;
+}
+
+export interface ModelGroup {
+  id: string;
+  label: string;
+  used_by: string;
+  model: string;
+  /** False once a fetched list no longer contains the selected model. */
+  listed: boolean;
+  options: ModelOption[];
+}
+
+export interface ModelSettings {
+  groups: ModelGroup[];
+  fetched_at: string | null;
+}
 
 export interface SkillAgent {
   id: string;
@@ -37,6 +78,7 @@ export interface SkillAgent {
   department: string;
   department_label: string;
   loads_skills: boolean;
+  editable: boolean;
   skill_count: number;
 }
 

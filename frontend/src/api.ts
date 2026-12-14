@@ -2,6 +2,8 @@ import type {
   Chat,
   ChatItem,
   Influencer,
+  ModelSettings,
+  PersonaReview,
   Skill,
   SkillAgent,
   SkillDraft,
@@ -47,6 +49,12 @@ export const api = {
   getChat: (id: number) => request<Chat>(`/api/chats/${id}`),
   deleteChat: (id: number) => request<void>(`/api/chats/${id}`, { method: "DELETE" }),
   getMessages: (chatId: number) => request<ChatItem[]>(`/api/chats/${chatId}/messages`),
+  getReview: (chatId: number) => request<{ review: PersonaReview | null }>(`/api/chats/${chatId}/review`),
+
+  getModels: () => request<ModelSettings>("/api/models"),
+  refreshModels: () => request<ModelSettings>("/api/models/refresh", { method: "POST" }),
+  selectModel: (group: string, model: string) =>
+    request<ModelSettings>(`/api/models/${group}`, { method: "PUT", body: JSON.stringify({ model }) }),
 
   listSkillAgents: () => request<SkillAgent[]>("/api/skills/agents"),
   listSkills: () => request<SkillSummary[]>("/api/skills"),

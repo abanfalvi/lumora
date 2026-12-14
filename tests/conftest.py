@@ -1,9 +1,9 @@
 """Test-session setup shared by everything under tests/.
 
 A handful of project modules do real work at *import* time — src/memory_store.py
-opens a live Postgres connection and calls .setup(), and src/models.py calls
-opik.configure(...), which makes a network request to validate the workspace.
-That's fine for the running app (both are meant to happen once, lazily), but
+opens a live Postgres connection and calls .setup(), and the agent modules
+register their system prompts with Opik, which is a network request.
+That's fine for the running app, but
 it means simply importing an agent module — even just to unit-test a plain
 tool function — would otherwise require live Postgres/Opik access. Stubbing
 both here, before any test module imports project code, keeps the test suite
@@ -54,6 +54,31 @@ if "src.memory_store" not in sys.modules:
     _fake_memory_store.shared_store = _fake_memory_store.shared_memory_store
     sys.modules["src.memory_store"] = _fake_memory_store
 
-import opik  # noqa: E402
+os.environ["OPIK_TRACK_DISABLE"] = "true"  # no traces leave the test run
 
-opik.configure = lambda *args, **kwargs: None
+import opik  # noqa: E402
+import pytest  # noqa: E402
+
+opik.Opik.create_prompt = lambda self, **kwargs: None  # no prompt registration
+
+
+@pytest.fixture(autouse=True)
+def model_settings(tmp_path, monkeypatch):
+    """Tests see the default models, never the selection made in the app."""
+    from src import models
+
+    monkeypatch.setattr(models, "DATA_DIR", tmp_path / "model_settings")
+
+
+@pytest.fixture(autouse=True)
+def usage_log(tmp_path, monkeypatch):
+    """Each test records model usage into its own file, never into logs/."""
+    from src import usage
+
+    path = tmp_path / "token_usage.jsonl"
+    monkeypatch.setattr(usage, "LOG_PATH", path)
+    monkeypatch.setattr(usage, "_file_handler", None)
+    yield path
+    if usage._file_handler is not None:
+        usage._logger.removeHandler(usage._file_handler)
+        usage._file_handler.close()

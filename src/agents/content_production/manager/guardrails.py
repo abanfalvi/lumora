@@ -2,13 +2,14 @@ from typing import Any, Awaitable, Callable
 
 from langchain.agents.middleware import wrap_model_call, after_agent, wrap_tool_call
 from langchain.agents.middleware.pii import detect_email
-from langchain.agents.middleware.types import ModelRequest, ModelResponse
+from langchain.agents.middleware.types import ModelRequest, ModelResponse, ToolCallRequest
 from langchain_core.messages import ToolMessage, HumanMessage
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from .state import ManagerState
 from .tools import ManagerTools
+from ..blocked import blocked_entry_in
 
 STEP_CONFIG = {
     "content_creation": {
@@ -66,6 +67,29 @@ async def redact_buffer_get_account_output(
         msgs[0] = msgs[0].model_copy(update={"content": _redact(str(msgs[0].content))})
         return Command(update={**result.update, "messages": msgs})
     return result
+
+
+# The manager's own tools. Everything else it can call is Buffer's.
+_LOCAL_TOOLS = {
+    "call_content_strategist_agent", "call_sm_content_writer_agent", "read_content_calendar",
+    "call_auditor", "mark_posted",
+}
+
+
+@wrap_tool_call
+async def refuse_blocked_posts(request: ToolCallRequest, handler: Callable) -> ToolMessage | Command:
+    """Keep the media and caption of a blocked calendar entry away from Buffer."""
+    name = request.tool_call["name"]
+    if name not in _LOCAL_TOOLS:
+        entry = blocked_entry_in(request.state.get("influencer_name"), request.tool_call["args"])
+        if entry is not None:
+            return ToolMessage(
+                content=f"Refused: entry {entry['id']} is BLOCKED and must not be published. {' '.join(entry['blocked_by'].values())}",
+                name=name,
+                tool_call_id=request.tool_call["id"],
+                status="error",
+            )
+    return await handler(request)
 
 
 MAX_VERIFY_END_RETRIES = 3

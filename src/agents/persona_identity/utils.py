@@ -1,5 +1,5 @@
 import frontmatter, os, json
-from typing import Any, Literal
+from typing import Any
 from pathlib import Path
 from json import JSONDecodeError
 import sqlite3
@@ -8,9 +8,9 @@ from langgraph.runtime import Runtime
 
 from langchain.agents.middleware import after_agent
 from langchain.agents.middleware.types import ToolCallRequest
-from langchain.messages import HumanMessage
 
-from langchain.agents import AgentState
+from ..persona_summaries import stored_summary
+from ..send_backs import SendBackState, send_back
 
 conn = sqlite3.connect("./checkpoints/persona_identity.db", check_same_thread=False)
 checkpointer = SqliteSaver(conn)
@@ -20,23 +20,21 @@ def on_tool_error(exc: Exception, request: ToolCallRequest) -> str | None:
         return f"`{request.tool_call['name']}` failed; fix the input and retry. Following error returned: {exc}"
     return None
 
-@after_agent(can_jump_to=["model"])
-def verify_artifact(state: AgentState, runtime: Runtime) -> None | dict[str, Any]:
+@after_agent(can_jump_to=["model"], state_schema=SendBackState)
+def verify_artifact(state: SendBackState, runtime: Runtime) -> None | dict[str, Any]:
+    """Send the specialist back until its persona file exists and has content, a few times at most."""
     influencer_name = state.get("influencer_name")
     artifact = state.get("artifact")
-    with open(f"src/influencers/{influencer_name}/{artifact}.md", "r", encoding="utf-8") as f:
-        data = f.read()
-    if data:
+    path = Path(f"src/influencers/{influencer_name}/{artifact}.md")
+    if path.exists() and path.read_text(encoding="utf-8").strip():
         return None
-    return {
-        "jump_to": "model",
-        "messages": [
-            HumanMessage(content=(
-                f"No artifact has been created for the {artifact} of this influencer {influencer_name}."
-                "Make sure to create it before returning"
-            ))
-        ],
-    }
+    retry = send_back(state, "artifact", (
+        f"No artifact has been created for the {artifact} of this influencer {influencer_name}. "
+        "Make sure to create it before returning."
+    ))
+    if retry is None:  # carrying on would only fail later, on reading the missing file
+        raise RuntimeError(f"{artifact}.md was still not written for {influencer_name} after repeated attempts.")
+    return retry
 
 class FileEditingTools:
 
@@ -111,9 +109,9 @@ def check_previous_influencers_persona(current_influencer: str | None, store) ->
     for name in others:
         sections = []
         for identity in ("character", "personality", "backstory"):
-            stored = store.get(("content_production", name), identity)
-            if stored:
-                sections.append(f"{identity.upper()}: {json.dumps(stored.value)}")
+            summary = stored_summary(store, name, identity.upper())
+            if summary:
+                sections.append(f"{identity.upper()}: {json.dumps(summary)}")
         if sections:
             profiles.append(f"## {name}\n" + "\n".join(sections))
 
@@ -121,3 +119,15 @@ def check_previous_influencers_persona(current_influencer: str | None, store) ->
         return f"{len(others)} other influencer(s) exist ({', '.join(others)}), but none have a summarized persona yet."
 
     return "\n\n".join(profiles)
+
+def llm_structured_retry_loop(model, prompt: str, retry_limit: int = 3) -> str | dict[str, Any]:
+    for attempt in range(retry_limit):
+        try:
+            result = model.invoke(prompt)
+            break
+        except:
+            if attempt == retry_limit - 1:
+                return "The model could not return an answer in the set schema"
+            continue
+
+    return result

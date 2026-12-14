@@ -1,50 +1,41 @@
 from langgraph.types import Command
-from langchain_core.messages import ToolMessage, HumanMessage
+from langchain_core.messages import ToolMessage
 from langchain.tools import tool, ToolRuntime
 
-from langchain_openrouter import ChatOpenRouter
-import wave, io, os, base64, time, httpx, uuid, json
+import json
 from dotenv import load_dotenv
-from typing import List, Optional, Literal
-from openrouter import OpenRouter, utils
-from pydantic import BaseModel, Field
-from datetime import date
-
-from ..agents.utils import sum_usage, log_token_usage
+from typing import Literal
 
 load_dotenv()
 
 from .state import OrchestratorState
+from ..agents.persona_summaries import stored_summary
 
 
-def _persona_workflow_thread(runtime: ToolRuntime[None, OrchestratorState]) -> tuple[str, dict]:
-    "Derive the sub-thread id/config persona_gen_workflow runs under for this orchestrator conversation."
-    thread_id = f"{runtime.config["configurable"]["thread_id"]}:persona_gen_workflow"
-    return thread_id, {"configurable": {"thread_id": thread_id}}
+def persona_workflow_config(orchestrator_thread_id: str) -> dict:
+    "The config persona_gen_workflow runs under for one orchestrator conversation."
+    return {"configurable": {"thread_id": f"{orchestrator_thread_id}:persona_gen_workflow"}}
 
 
 def _summarize_persona_result(persona_workflow: dict, pending_prefix: str) -> str:
     "Build the human-readable summary for a persona_gen_workflow result, whether paused for review or finished."
-    interrupts = persona_workflow.get("__interrupt__")
-    if interrupts:
-        review = interrupts[0].value
-        return (
-            f"{pending_prefix}\n\n"
-            f"Character:\n{review.get('character', 'N/A')}\n\n"
-            f"Personality:\n{review.get('personality', 'N/A')}\n\n"
-            f"Backstory:\n{review.get('backstory', 'N/A')}"
-        )
+    heading = (
+        pending_prefix if persona_workflow.get("__interrupt__")
+        else f"Finalized influencer: {persona_workflow.get('influencer_name', 'unknown')}"
+    )
+    summaries = persona_workflow.get("profile_summaries") or {}
     return (
-        f"Finalized influencer: {persona_workflow.get('influencer_name', 'unknown')}\n\n"
-        f"Character:\n{persona_workflow.get('character', 'N/A')}\n\n"
-        f"Personality:\n{persona_workflow.get('personality', 'N/A')}\n\n"
-        f"Backstory:\n{persona_workflow.get('backstory', 'N/A')}"
+        f"{heading}\n\n"
+        f"Character:\n{summaries.get('CHARACTER', 'N/A')}\n\n"
+        f"Personality:\n{summaries.get('PERSONALITY', 'N/A')}\n\n"
+        f"Backstory:\n{summaries.get('BACKSTORY', 'N/A')}"
     )
 
 
 class AgentTools:
 
     @tool
+    @staticmethod
     def run_persona_creation_workflow(instruction: str, runtime: ToolRuntime[None, OrchestratorState]) -> Command:
         """Delegate to the Persona & Identity department to create a brand-new AI influencer from scratch.
 
@@ -68,7 +59,7 @@ class AgentTools:
         """
         from ..agents.persona_identity.persona_workflow import persona_gen_workflow
 
-        thread_id, config = _persona_workflow_thread(runtime)
+        config = persona_workflow_config(runtime.config["configurable"]["thread_id"])
 
         if persona_gen_workflow.get_state(config).next:
             return Command(update={
@@ -84,7 +75,9 @@ class AgentTools:
 
         writer = runtime.stream_writer
         persona_workflow = {}
-        for mode, data in persona_gen_workflow.stream({"prompt": instruction}, config=config, stream_mode=["values", "custom"]):
+        # A second persona in the same chat reuses the thread, so the last review is cleared.
+        start = {"prompt": instruction, "feedback": None, "rejections": {}, "approved_profiles": []}
+        for mode, data in persona_gen_workflow.stream(start, config=config, stream_mode=["values", "custom"]):
             if mode == "custom":
                 writer(data) # {"node": "agent_node_name"} relayed straight up, unchanged
             elif mode == "values":
@@ -109,16 +102,29 @@ class AgentTools:
         })
 
     @tool
-    def submit_persona_review(approved: bool, runtime: ToolRuntime[None, OrchestratorState], feedback: str = "") -> Command:
+    @staticmethod
+    def submit_persona_review(
+        approved: bool,
+        runtime: ToolRuntime[None, OrchestratorState],
+        feedback: str = "",
+        character_feedback: str = "",
+        personality_feedback: str = "",
+        backstory_feedback: str = "",
+    ) -> Command:
         """Relay the user's decision on a persona draft that run_persona_creation_workflow paused for review.
 
         Call this once the user has responded to a pending persona review, and only then —
         calling it with no review pending is a no-op that reports there's nothing to resume.
 
         Args:
-            approved: True if the user approved the draft as-is; False if they want changes.
-            feedback: Required when approved is False — the user's specific revision request,
-                relayed to whichever specialist (character/personality/backstory) it concerns.
+            approved: True only if the user approved the whole draft as-is; False if they want
+                any change.
+            feedback: The user's revision request when they did not say which profile it is
+                about. Leave empty when using the per-profile arguments.
+            character_feedback: The user's requested change to the character, in their words.
+                Leave empty if they approved it.
+            personality_feedback: The same for the personality.
+            backstory_feedback: The same for the backstory.
 
         Returns:
             A Command updating the orchestrator's state once the workflow finalizes, or another
@@ -126,7 +132,7 @@ class AgentTools:
         """
         from ..agents.persona_identity.persona_workflow import persona_gen_workflow
 
-        thread_id, config = _persona_workflow_thread(runtime)
+        config = persona_workflow_config(runtime.config["configurable"]["thread_id"])
 
         if not persona_gen_workflow.get_state(config).next:
             return Command(update={
@@ -138,10 +144,29 @@ class AgentTools:
                 ]
             })
 
+        by_profile = {
+            "CHARACTER": character_feedback,
+            "PERSONALITY": personality_feedback,
+            "BACKSTORY": backstory_feedback,
+        }
+        rejections = {profile: text.strip() for profile, text in by_profile.items() if text.strip()}
+        approved = approved and not rejections
+        if not approved and not rejections and not feedback.strip():
+            return Command(update={
+                "messages": [
+                    ToolMessage(
+                        content="The review is still pending: a rejection needs feedback. Ask the user what to change.",
+                        tool_call_id=runtime.tool_call_id,
+                    )
+                ]
+            })
+
         writer = runtime.stream_writer
         persona_workflow = {}
         for mode, data in persona_gen_workflow.stream(
-            Command(resume={"approved": approved, "feedback": feedback}), config=config, stream_mode=["values", "custom"]
+            Command(resume={"approved": approved, "feedback": feedback, "rejections": rejections}),
+            config=config,
+            stream_mode=["values", "custom"],
         ):
             if mode == "custom":
                 writer(data)
@@ -161,6 +186,7 @@ class AgentTools:
         })
 
     @tool
+    @staticmethod
     async def call_content_production_manager(instruction: str, runtime: ToolRuntime[None, OrchestratorState]):
         """Delegate to the Content Production department manager to plan or produce content
         for the currently active influencer.
@@ -182,8 +208,6 @@ class AgentTools:
         thread_id = runtime.config["configurable"]["thread_id"]
         content_manager_thread_id = f"{thread_id}:content_manager_agent"
         content_manager_agent = await get_content_manager_agent()
-        snapshot = await content_manager_agent.aget_state({"configurable": {"thread_id": content_manager_thread_id}})
-        before_count = len(snapshot.values.get("messages", [])) if snapshot.values else 0
         writer = runtime.stream_writer
         result = {}
         async for mode, data in content_manager_agent.astream({
@@ -199,50 +223,32 @@ class AgentTools:
                 writer(data) # {"node": "agent_node_name"} relayed straight up, unchanged
             elif mode == "values":
                 result = data
-
-        turn_usage = sum_usage(result["messages"][before_count:])
-        log_token_usage(
-            "content_production",
-            "content_manager",
-            content_manager_thread_id,
-            turn_usage.input_tokens,
-            turn_usage.output_tokens
-        )
         return result["messages"][-1].content
 
     @tool
+    @staticmethod
     def call_response_engagement_agent(instruction: str, runtime: ToolRuntime[None, OrchestratorState]) -> str:
         "Delegate to the Engagement & Community department for the currently active influencer to get insights into how her content is performing online (e.g. recent media/Threads performance, engagement metrics). This only surfaces insights — it cannot be used to reply to audience comments, which is handled by a separate automated flow. `instruction` must state the concrete request. Requires an active influencer."
         from ..agents.engagement_community.specialist_agent import response_engagement_agent
 
         thread_id = runtime.config["configurable"]["thread_id"]
-        config = {"configurable": {"thread_id": thread_id}}
-        before_count = len(response_engagement_agent.get_state(config).values.get("messages", []))
         result = response_engagement_agent.invoke({
                 "messages": instruction,
                 "influencer_name": runtime.state.get("influencer_name"),
                 "active_step": "get_insights",
             }, config={"configurable": {"thread_id": f"{thread_id}:response_engagement_agent"}})
-
-        turn_usage = sum_usage(result["messages"][before_count:])
-        log_token_usage(
-            "engagement_community",
-            "engagement_specialist",
-            f"{thread_id}:response_engagement_agent",
-            turn_usage.input_tokens,
-            turn_usage.output_tokens
-        )
         
         return result["messages"][-1].content
 
     @tool
+    @staticmethod
     def read_persona_info(identity: Literal["CHARACTER", "PERSONALITY", "BACKSTORY"], runtime: ToolRuntime[None, OrchestratorState]) -> str:
         "Read the influencer's CHARACTER.md, PERSONALITY.md, or BACKSTORY.md file content"
         influencer_name = runtime.state.get("influencer_name")
 
-        stored_persona_info = runtime.store.get(("content_production", influencer_name), identity.lower())
-        if stored_persona_info:
-            return json.dumps(stored_persona_info.value)
+        summary = stored_summary(runtime.store, influencer_name, identity)
+        if summary is not None:
+            return json.dumps(summary)
 
         persona_path = f"src/influencers/{influencer_name}/{identity}.md"
 

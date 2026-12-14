@@ -1,20 +1,15 @@
-from langgraph.types import Command
-from langchain_core.messages import ToolMessage, HumanMessage
 from langchain.tools import tool, ToolRuntime
 
-from langchain_openrouter import ChatOpenRouter
-import wave, io, os, base64, time, httpx, uuid, json
+import uuid, json
 from dotenv import load_dotenv
 from typing import List, Optional, Literal
-from openrouter import OpenRouter, utils
-import fal_client
 from datetime import date, timedelta
 import threading
 from pydantic import BaseModel, Field
 
 from ...utils import FileEditingTools
+from ....persona_summaries import read_persona
 from .state import ContentPlanningState
-from .....models import MEMORY_MANAGEMENT_MODEL, PERSONA_FALLBACK_MODEL_1, PERSONA_FALLBACK_MODEL_2
 
 load_dotenv()
 
@@ -27,46 +22,6 @@ def _generate_short_id(content_calendar: dict) -> str:
         candidate = uuid.uuid4().hex[:8]
         if candidate not in existing_ids:
             return candidate
-
-class PersonalityFeatures(BaseModel):
-    core_values: List[str] = Field(
-        description="The influencer's core values and driving motivations, condensed to short planner-usable phrases (e.g. 'consistency over intensity', 'community over clout')."
-    )
-    personality_traits: List[str] = Field(
-        description="The influencer's most defining personality traits, including quirks and flaws (e.g. 'competitive in a quiet way', 'over-apologizes')."
-    )
-    communication_style: List[str] = Field(
-        description="Notable tone, humor style, pacing, and signature verbal tics/phrases that content should reflect (e.g. recurring phrases, how captions typically open/close)."
-    )
-    relational_style: List[str] = Field(
-        default_factory=list,
-        description="How the influencer engages with fans/followers by default — DM/comment tone, boundary style."
-    )
-    hard_constraints: List[str] = Field(
-        description="Things the influencer must never do or say in content — drawn from Triggers/Hard No's, Exclusions/Negative Constraints, and Compliance Notes."
-    )
-
-class BackstoryFeatures(BaseModel):
-    key_facts: List[str] = Field(
-        description="Fixed, non-negotiable facts a content planner must never contradict (e.g. name, age, hometown, occupation) — pulled from Identity Snapshot / Consistency Anchors sections."
-    )
-    life_highlights: List[str] = Field(
-        description="The most content-relevant formative events from the life timeline and signature anecdotes (e.g. a pivotal career moment, a recurring running joke)."
-    )
-    relationships: List[str] = Field(
-        default_factory=list,
-        description="Family, friends, or pets worth referencing directly in content, with the detail that makes them usable (e.g. names, how they met, their role)."
-    )
-    content_angles: List[str] = Field(
-        description="Recurring interests, hobbies, or life details that make good recurring content pillars or themes (e.g. running logs, morning routine, coffee order)."
-    )
-    recurring_rhythms: List[str] = Field(
-        default_factory=list,
-        description="Daily, weekly, or seasonal patterns useful for scheduling content (e.g. weekday morning workout window, weekend hikes, seasonal shifts)."
-    )
-    hard_constraints: List[str] = Field(
-        description="Things the influencer's backstory must never imply — drawn from Exclusions/Negative Constraints and Compliance Notes (e.g. no real institutions, no elite credentials)."
-    )
 
 class InfluencerEvent(BaseModel):
     date: str = Field(description="The calendar date this beat happens on, YYYY-MM-DD.")
@@ -109,6 +64,7 @@ class InfluencerJourney(BaseModel):
 class AgentTools:
 
     @tool
+    @staticmethod
     def add_calendar_entry(date: str, idea: str, content_type: Literal["image", "video", "text"], platforms: List[Literal["instagram", "thread"]], runtime: ToolRuntime[None, ContentPlanningState], notes: str = "") -> str:
         "Add a new content idea to the influencer's CALENDAR.json under the given date (YYYY-MM-DD). A date may hold multiple entries."
         influencer_name = runtime.state.get("influencer_name")
@@ -135,6 +91,7 @@ class AgentTools:
         return f"Entry has been added successfully for {date}!"
 
     @tool
+    @staticmethod
     def edit_calendar_entry(date: str, id: str, runtime: ToolRuntime[None, ContentPlanningState], idea: Optional[str] = None, content_type: Optional[Literal["image", "video", "text"]] = None, platforms: Optional[List[Literal["instagram", "thread"]]] = None, notes: Optional[str] = None, caption: Optional[str] = None, asset_links: Optional[List[str]] = None):
         "Update one or more fields of an existing CALENDAR.json entry, identified by its date and id. Only the fields you pass are changed."
         influencer_name = runtime.state.get("influencer_name")
@@ -157,6 +114,7 @@ class AgentTools:
         return f"Entry {id} on {date} updated successfully!"
 
     @tool
+    @staticmethod
     def list_upcoming_contents(n_contents: int, runtime: ToolRuntime[None, ContentPlanningState]):
         "List the next n_contents calendar entries that have not yet been marked POSTED"
         influencer_name = runtime.state.get("influencer_name")
@@ -175,43 +133,21 @@ class AgentTools:
         return f"The following {n_contents} content(s) are coming up next:\n {upcoming[:n_contents]}"
 
     @tool
+    @staticmethod
     def read_persona_info(identity: Literal["PERSONALITY", "BACKSTORY"], runtime: ToolRuntime[None, ContentPlanningState]) -> str:
         "Read the influencer's PERSONALITY.md or BACKSTORY.md file content"
         influencer_name = runtime.state.get("influencer_name")
 
-        stored_persona_info = runtime.store.get(("content_production", influencer_name), identity.lower())
-        if stored_persona_info:
-            return json.dumps(stored_persona_info.value)
-
-        persona_path = f"src/influencers/{influencer_name}/{identity}.md"
-
-        with open(persona_path, "r", encoding="utf-8") as f:
-            persona = f.read()
-
-        # Extract the key aspects from it and save it for long term
-        schema = PersonalityFeatures if identity == "PERSONALITY" else BackstoryFeatures
-        extracter_model = ChatOpenRouter(model=MEMORY_MANAGEMENT_MODEL, temperature=.2)
-        extraction_prompt = f"Based on the provided schema, fill in the sections with the information about this influencer. Fill in those that you found information about:\n\n {persona}"
-
-        structured_extracter_model = extracter_model.with_structured_output(schema=schema, method="json_schema").with_fallbacks([
-            ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_1, temperature=.2).with_structured_output(schema=schema, method="json_schema"),
-            ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_2, temperature=.2).with_structured_output(schema=schema, method="json_schema"),
-        ])
-        result = structured_extracter_model.invoke(extraction_prompt)
-        runtime.store.put(
-            ("content_production", influencer_name,),
-            identity.lower(),
-            result.model_dump(),
-        )
-
-        return persona
+        return read_persona(runtime.store, influencer_name, identity)
 
     @tool
+    @staticmethod
     def get_current_date() -> str:
         "Get today's date as a YYYY-MM-DD string"
         return str(date.today())
 
     @tool
+    @staticmethod
     def save_influencer_journey(journey: InfluencerJourney, runtime: ToolRuntime[None, ContentPlanningState]):
         "Save the journey the influencer is going to take in the next X days"
         influencer_name = runtime.state.get("influencer_name")
@@ -230,6 +166,7 @@ class AgentTools:
         ) for idx, event in enumerate(journey.arc)]
 
     @tool
+    @staticmethod
     def load_influencer_journey(runtime: ToolRuntime[None, ContentPlanningState]) -> str:
         "Load the saved journey to use it when writing the content calendar"
         influencer_name = runtime.state.get("influencer_name")
@@ -243,6 +180,7 @@ class AgentTools:
         )
 
     @tool
+    @staticmethod
     def content_strategy(runtime: ToolRuntime[None, ContentPlanningState], edit: bool = True, strategy: str = ""):
         "Read or edit the content strategy for this influencer. Provide the strategy parameter only if you want to edit/append new content."
         influencer_name = runtime.state.get("influencer_name")

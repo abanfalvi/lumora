@@ -1,13 +1,9 @@
-from langgraph.types import Command
-from langchain_core.messages import ToolMessage, HumanMessage
 from langchain.tools import tool, ToolRuntime
 
-from langchain_openrouter import ChatOpenRouter
-import wave, io, os, base64, time, frontmatter, uuid, json
+import os, frontmatter, uuid, json
 from pathlib import Path
 from dotenv import load_dotenv
 from typing import List, Optional, Literal
-from openrouter import OpenRouter, utils
 from datetime import date
 from ..self_evolution import convert_to_skill
 

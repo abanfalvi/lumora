@@ -155,6 +155,59 @@ async def get_messages(chat_id: int):
     return items
 
 
+# ---------- human review of a new persona ----------
+
+def _paused_persona_workflow(thread_id: str):
+    """The persona workflow's state for this chat, or None when nothing waits for review."""
+    from ..agents.persona_identity.persona_workflow import persona_gen_workflow
+    from ..orchestration.tools import persona_workflow_config
+
+    snapshot = persona_gen_workflow.get_state(persona_workflow_config(thread_id))
+    return snapshot if snapshot.interrupts else None
+
+
+async def _pending_review(chat_id: int):
+    chat = get_chat(chat_id)
+    # Built first, so two requests never import the agent modules at the same time.
+    await get_orchestrator()
+    return await asyncio.to_thread(_paused_persona_workflow, chat["thread_id"])
+
+
+@router.get("/chats/{chat_id}/review")
+async def get_review(chat_id: int):
+    snapshot = await _pending_review(chat_id)
+    if snapshot is None:
+        return {"review": None}
+    values = snapshot.values
+    summaries = values.get("profile_summaries") or {}
+    approved = values.get("approved_profiles") or []
+    profiles = []
+    for key in ("CHARACTER", "PERSONALITY", "BACKSTORY"):
+        fields = summaries.get(key) or {}
+        if isinstance(fields, str):  # a summary that came from the cache is JSON text
+            fields = json.loads(fields)
+        profiles.append({"key": key, "approved": key in approved, "fields": fields})
+    images = db.sample_paths(values.get("influencer_name"))
+    return {"review": {
+        "id": snapshot.interrupts[0].id,
+        "influencer_name": values.get("influencer_name", ""),
+        "profiles": profiles,
+        "images": [
+            f"/api/chats/{chat_id}/review/images/{index}?v={int(path.stat().st_mtime)}"
+            for index, path in enumerate(images)
+        ],
+    }}
+
+
+@router.get("/chats/{chat_id}/review/images/{index}")
+async def get_review_image(chat_id: int, index: int):
+    snapshot = await _pending_review(chat_id)
+    images = db.sample_paths(snapshot.values.get("influencer_name")) if snapshot else []
+    if not 0 <= index < len(images):
+        raise HTTPException(404, "No such sample image")
+    return FileResponse(images[index])
+
+
 class MessageIn(BaseModel):
     content: str = Field(min_length=1)
 

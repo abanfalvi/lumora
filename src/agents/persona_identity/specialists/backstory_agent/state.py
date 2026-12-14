@@ -1,6 +1,6 @@
-from langchain.agents import AgentState
+from ....send_backs import SendBackState
 from typing_extensions import NotRequired
 
-class BackstoryState(AgentState):
+class BackstoryState(SendBackState):
     influencer_name: str
     artifact: NotRequired[str]

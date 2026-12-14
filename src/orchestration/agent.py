@@ -2,15 +2,13 @@
 # Aim: Main point of contact to get something done for the user
 
 from dotenv import load_dotenv
-from typing import Any, Callable
-import asyncio
-from opik.integrations.langchain import OpikTracer, track_langgraph
+from pathlib import Path
 
-from langchain_openrouter import ChatOpenRouter
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelFallbackMiddleware
 
-from ..models import ORCHESTRATOR, PERSONA_FALLBACK_MODEL_1, PERSONA_FALLBACK_MODEL_2
+from ..models import chat_model, fallback_models
+from ..tracing import prompt_link, track, versioned_prompt
 from .tools import AgentTools
 from .state import OrchestratorState
 from .utils import get_checkpointer
@@ -18,19 +16,15 @@ from ..memory_store import shared_memory_store
 
 load_dotenv()
 
-orchestrator_model = ChatOpenRouter(
-    model=ORCHESTRATOR,
+orchestrator_model = chat_model(
+    "reasoning",
     temperature=0.2,
     max_tokens=4096
 )
 
-model_fallback = ModelFallbackMiddleware(
-    ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_1),
-    ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_2),
-)
+model_fallback = ModelFallbackMiddleware(*fallback_models("reasoning"))
 
-with open(r"src\orchestration\SYSTEM_PROMPT.md", "r") as f:
-    SYSTEM_PROMPT = f.read()
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("orchestrator/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
 
 all_tools = [
     AgentTools.call_content_production_manager,
@@ -46,16 +40,14 @@ async def build_orchestrator():
         model=orchestrator_model,
         tools=all_tools,
         system_prompt=SYSTEM_PROMPT,
-        middleware=[model_fallback],
+        middleware=[prompt_link(SYSTEM_PROMPT_VERSION), model_fallback],
+        name="orchestrator",
         state_schema=OrchestratorState,
         checkpointer=checkpointer,
         store=shared_memory_store,
     )
 
-    opik_tracer = OpikTracer()
-    orchestrator_agent = track_langgraph(orchestrator_agent, opik_tracer)
-
-    return orchestrator_agent
+    return track(orchestrator_agent)
 
 orchestrator_agent = None
 

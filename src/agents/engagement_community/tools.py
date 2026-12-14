@@ -1,16 +1,12 @@
 from langgraph.types import Command
-from langchain_core.messages import ToolMessage, HumanMessage
+from langchain_core.messages import ToolMessage
 from langchain.tools import tool, ToolRuntime
 
-from langchain_openrouter import ChatOpenRouter
-import wave, io, os, base64, datetime, httpx, uuid, json
+import os, httpx, json
+from datetime import datetime
 from dotenv import load_dotenv
-from typing import List, Optional, Literal
-from openrouter import OpenRouter, utils
-import fal_client
-from datetime import date, timedelta
+from typing import List, Literal
 import threading
-from pydantic import BaseModel, Field 
 
 from .state import EngagementState
 from .guardrails import _passes_moderation
@@ -41,6 +37,7 @@ def _get_meta_credentials(influencer_name: str, platform: Literal["instagram", "
 class AgentTools:
 
     @tool
+    @staticmethod
     def list_recent_media(platform: Literal["instagram", "threads"], limit: int, runtime: ToolRuntime[None, EngagementState]) -> str:
         "List the influencer's most recent posts on the given platform, newest first, capped at `limit`. Returns each post's id, caption, and permalink as JSON. Use this to find media_ids to check comments or insights for."
         influencer_name = runtime.state.get("influencer_name")
@@ -54,6 +51,7 @@ class AgentTools:
         return json.dumps(resp.json().get("data", []))
 
     @tool
+    @staticmethod
     def get_comments(media_id: str, platform: Literal["instagram", "threads"], runtime: ToolRuntime[None, EngagementState]) -> str:
         "Fetch all top-level comments (and their ids, text, timestamp) on the given post. Comments that fail moderation are filtered out before being returned, so anything you see here is already safe to read and reply to. Returns JSON. Cross-reference against already-replied comment ids before answering."
         influencer_name = runtime.state.get("influencer_name")
@@ -69,6 +67,7 @@ class AgentTools:
         return json.dumps(safe_comments)
 
     @tool
+    @staticmethod
     def reply_to_comment(comment_id: str, message: str, platform: Literal["instagram", "threads"], runtime: ToolRuntime[None, EngagementState]) -> Command:
         "Post a public reply to a specific comment id. Only call this once per comment_id — check get_comments and the replied-comments log first to avoid duplicate replies."
         influencer_name = runtime.state.get("influencer_name")
@@ -90,6 +89,7 @@ class AgentTools:
         return Command(update={"messages": [ToolMessage(content=f"Replied to comment {comment_id}", tool_call_id=runtime.tool_call_id)]})
 
     @tool
+    @staticmethod
     def get_media_insights(media_id: str, metrics: List[MediaInsightMetric], runtime: ToolRuntime[None, EngagementState]) -> str:
         "Fetch Instagram insights for one specific post. Which metrics are valid depends on the post's media type: FEED posts and REELS support 'likes'/'comments'/'reach'/'saved'/'shares'/'total_interactions', REELS add watch-time and skip-rate metrics, STORY supports 'navigation'/'link_clicks'/'replies'/'follows'. Not available for carousel/album items; story metrics expire 24h after posting. Instagram only — use get_threads_media_insights for Threads posts. Returns the raw metrics JSON."
         influencer_name = runtime.state.get("influencer_name")
@@ -101,6 +101,7 @@ class AgentTools:
         return json.dumps(resp.json().get("data", []))
 
     @tool
+    @staticmethod
     def get_threads_media_insights(media_id: str, metrics: List[ThreadsMediaInsightMetric], runtime: ToolRuntime[None, EngagementState]) -> str:
         "Fetch insights for one specific Threads post: 'views' (times played/displayed), 'likes', 'replies' (total replies if this post is a root post, direct replies only if it's itself a reply), 'reposts', 'quotes', 'shares'. Note: metrics don't capture nested replies, and an empty list is returned for reposts of someone else's post. Threads only — use get_media_insights for Instagram. Returns the raw metrics JSON."
         influencer_name = runtime.state.get("influencer_name")

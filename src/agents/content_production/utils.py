@@ -2,10 +2,9 @@ import asyncio
 import frontmatter, os
 from typing import List
 from pathlib import Path
-import sqlite3, aiosqlite
+import aiosqlite
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 

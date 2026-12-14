@@ -2,34 +2,30 @@
 # Aim: Design the content calendar to follow
 
 from dotenv import load_dotenv
-from typing import Any, Callable
-from opik.integrations.langchain import OpikTracer, track_langgraph
+from pathlib import Path
+from typing import Callable
 
-from langchain_openrouter import ChatOpenRouter
 from langchain.agents import create_agent
 from langchain.agents.middleware import wrap_model_call, ModelFallbackMiddleware
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 
-from ..models import AUDITOR_MODEL, SOLAR_FALLBACK_MODEL, PERSONA_FALLBACK_MODEL_2
+from ..models import chat_model, fallback_models
+from ..tracing import prompt_link, track, versioned_prompt
 from .tools import AgentTools
 from .state import AuditorState
 from ..memory_store import shared_memory_store
 
 load_dotenv()
 
-auditor_model = ChatOpenRouter(
-    model=AUDITOR_MODEL,
+auditor_model = chat_model(
+    "everyday",
     temperature=0.2,
     max_tokens=4096
 )
 
-model_fallback = ModelFallbackMiddleware(
-    ChatOpenRouter(model=SOLAR_FALLBACK_MODEL),
-    ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_2),
-)
+model_fallback = ModelFallbackMiddleware(*fallback_models("everyday"))
 
-with open(r"src\auditor\SYSTEM_PROMPT.md", "r") as f:
-    SYSTEM_PROMPT = f.read()
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("auditor/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
 
 all_tools = [
     # AgentTools.read_task_board,
@@ -82,10 +78,10 @@ auditor_agent = create_agent(
     model=auditor_model,
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
-    middleware=[model_fallback],
+    middleware=[prompt_link(SYSTEM_PROMPT_VERSION), model_fallback],
+    name="auditor",
     state_schema=AuditorState,
     store=shared_memory_store
 )
 
-opik_tracer = OpikTracer()
-auditor_agent = track_langgraph(auditor_agent, opik_tracer)
+auditor_agent = track(auditor_agent)

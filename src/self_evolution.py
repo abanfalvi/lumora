@@ -1,19 +1,12 @@
 # Convert successful traces into skills + let the directors add to extend the capabilities of their specialists
-from langchain_openrouter import ChatOpenRouter
-from .models import SKILL_CONVERTER_MODEL, PERSONA_FALLBACK_MODEL_1, PERSONA_FALLBACK_MODEL_2
+from .models import chat_model, fallback_models
 
 from pydantic import BaseModel
-from typing import Literal, Optional
+from typing import Literal
 import os
-from pathlib import Path
 
-skill_converter_model = ChatOpenRouter(
-    model=SKILL_CONVERTER_MODEL,
-    temperature=.1,
-    max_tokens=8192,
-)
-skill_converter_fallback_model_1 = ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_1, temperature=.1, max_tokens=8192)
-skill_converter_fallback_model_2 = ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_2, temperature=.1, max_tokens=8192)
+skill_converter_model = chat_model("everyday", temperature=.1, max_tokens=8192)
+skill_converter_fallback_models = fallback_models("everyday", temperature=.1, max_tokens=8192)
 
 class SkillSchema(BaseModel):
     agent_name: Literal['backstory_agent', 'character_design_agent', 'personality_agent', 'content_strategist_agent', 'sm_writer_agent']
@@ -21,8 +14,7 @@ class SkillSchema(BaseModel):
     skill_content: str
 
 structured_model = skill_converter_model.with_structured_output(SkillSchema).with_fallbacks([
-    skill_converter_fallback_model_1.with_structured_output(SkillSchema),
-    skill_converter_fallback_model_2.with_structured_output(SkillSchema),
+    model.with_structured_output(SkillSchema) for model in skill_converter_fallback_models
 ])
 
 class SkillDraft(BaseModel):
@@ -30,9 +22,8 @@ class SkillDraft(BaseModel):
     skill_content: str
 
 draft_model = skill_converter_model.with_structured_output(SkillDraft).with_fallbacks([
-    skill_converter_fallback_model_1.with_structured_output(SkillDraft),
-    skill_converter_fallback_model_2.with_structured_output(SkillDraft),
-])
+    model.with_structured_output(SkillDraft) for model in skill_converter_fallback_models
+]).with_config(metadata={"lc_agent_name": "skill_converter"})
 
 async def draft_skill(agent_name: str, agent_role: str, request: str) -> SkillDraft:
     "Write a skill file for `agent_name` from a person's description of what it should do (used by the web app's skill creator)."

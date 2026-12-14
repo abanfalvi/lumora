@@ -195,6 +195,65 @@ details.activity code { display: block; margin: 0.35rem 0 0 1.3rem; white-space:
   background: var(--bg); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
 }
 .modal-wide { max-width: 760px; }
+
+/* ---------- human review ---------- */
+.review { display: flex; flex-direction: column; gap: 0.55rem; margin-top: 0.6rem; }
+.review[hidden] { display: none; }
+.review-label {
+  display: flex; align-items: center; gap: 0.55rem; color: var(--accent-hover);
+  font-size: 0.75rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+}
+.review-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.review-box {
+  border: 1px solid rgba(255, 90, 31, 0.6); border-radius: 16px; background: var(--surface);
+  box-shadow: 0 0 16px rgba(255, 90, 31, 0.22);
+  animation: review-glow 2.8s ease-in-out infinite;
+}
+@keyframes review-glow { 50% { box-shadow: 0 0 28px rgba(255, 90, 31, 0.4); } }
+@media (prefers-reduced-motion: reduce) { .review-box { animation: none; } }
+
+.review-tabs { display: flex; gap: 0.25rem; padding: 0 0.6rem; border-bottom: 1px solid var(--border); }
+.review-tab {
+  display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.75rem 0.8rem 0.65rem;
+  border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none;
+  color: var(--muted); font-weight: 500; cursor: pointer;
+}
+.review-tab:hover { color: var(--text); }
+.review-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.review-mark.pending { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid currentColor; }
+.review-mark.approved { color: #4ade80; }
+.review-mark.rejected { color: var(--danger); }
+
+/* Only the profile scrolls, so the buttons stay in view however long it is. */
+.review-panel { max-height: min(40vh, 420px); overflow-y: auto; padding: 0.9rem 1.2rem; line-height: 1.5; }
+.review-panel > .hint { margin-bottom: 0.8rem; }
+.review-images { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+.review-images a { flex: 1; min-width: 0; max-width: 140px; }
+.review-images img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; }
+.review-field + .review-field { margin-top: 0.9rem; }
+.review-field h4 { margin: 0 0 0.35rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.review-field ul { margin: 0; }
+.review-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0; list-style: none; }
+.review-chips li { padding: 0.2rem 0.65rem; border-radius: 999px; background: var(--surface-hover); font-size: 0.88rem; }
+.review-bullets { padding-left: 1.1rem; font-size: 0.93rem; }
+.review-bullets li + li { margin-top: 0.2rem; }
+
+.review-actions { display: flex; flex-direction: column; gap: 0.7rem; padding: 0.8rem 1.2rem; border-top: 1px solid var(--border); }
+.review-choices { display: flex; gap: 0.5rem; }
+.review-choices .button { flex: 1; justify-content: center; }
+.button.approve { color: #4ade80; }
+.button.approve[aria-pressed="true"] { background: rgba(74, 222, 128, 0.14); border-color: #4ade80; }
+.button.danger[aria-pressed="true"] { background: rgba(240, 82, 82, 0.14); border-color: var(--danger); }
+.review-feedback { display: flex; flex-direction: column; align-items: flex-end; gap: 0.5rem; }
+.review-feedback textarea {
+  width: 100%; padding: 0.6rem 0.8rem; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg); outline: none; resize: vertical;
+}
+.review-feedback textarea:focus { border-color: #55555e; }
+.review-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding: 0.7rem 1.2rem; border-top: 1px solid var(--border);
+}
 .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 1rem 1rem 0.5rem 1.4rem; }
 .modal-header h2 { margin: 0; font-size: 1.15rem; }
 .modal-body { padding: 0.5rem 1.4rem 1rem; overflow-y: auto; }
@@ -256,3 +315,14 @@ details.activity code { display: block; margin: 0.35rem 0 0 1.3rem; white-space:
 .hover-row:hover > .nav-item .badge { visibility: hidden; }
 .icon-button.danger:hover { color: var(--danger); }
 .sub-item { width: calc(100% - 0.4rem); border: none; background: none; text-align: left; cursor: pointer; font: inherit; font-size: 0.88rem; }
+
+/* ---------- models ---------- */
+.model-row { gap: 0.75rem; padding: 0.85rem 0.5rem; flex-wrap: wrap; }
+.model-row-text { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 0.2rem; }
+.picker.model-picker { flex-shrink: 1; max-width: 100%; }
+.model-picker-button { width: 340px; max-width: 100%; justify-content: space-between; font-weight: 400; }
+.model-menu { width: 380px; max-width: min(380px, 80vw); max-height: 360px; }
+.model-menu .search-field { position: sticky; top: -0.35rem; margin: -0.35rem -0.35rem 0.35rem; border-width: 0 0 1px; border-radius: 0; background: var(--bg); }
+.model-menu .hint { padding: 0.5rem 0.55rem; }
+.model-fixed { margin-top: 1rem; }
+.model-price { color: var(--accent-hover); line-height: 1.4; }

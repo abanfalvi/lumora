@@ -4,9 +4,10 @@ import remarkGfm from "remark-gfm";
 import { AlertTriangle, Loader2, Wrench } from "lucide-react";
 import { api, streamMessage } from "../api";
 import { greeting } from "../format";
-import type { Chat, ChatItem, Influencer } from "../types";
+import type { Chat, ChatItem, Influencer, PersonaReview } from "../types";
 import { Composer } from "./Composer";
 import { HeroMark } from "./Logo";
+import { ReviewCard } from "./ReviewCard";
 
 interface Props {
   chat: Chat;
@@ -64,6 +65,7 @@ export function ChatView({ chat, influencer, initialMessage, onInitialMessageSen
   const [items, setItems] = useState<ChatItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<PersonaReview | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   // Refs survive StrictMode's mount-unmount-mount, so the first message is sent once.
@@ -86,6 +88,7 @@ export function ChatView({ chat, influencer, initialMessage, onInitialMessageSen
       .then((history) => !cancelled && setItems(history))
       .catch((err: Error) => !cancelled && setItems([{ type: "error", message: `Couldn't load this chat: ${err.message}` }]))
       .finally(() => !cancelled && setLoading(false));
+    void loadReview();
     return () => {
       cancelled = true;
     };
@@ -93,9 +96,18 @@ export function ChatView({ chat, influencer, initialMessage, onInitialMessageSen
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [items, busy]);
+  }, [items, busy, review?.id]);
 
   const append = (item: ChatItem) => setItems((previous) => [...previous, item]);
+
+  /** Whether the persona workflow is paused, waiting for the user's verdict. */
+  const loadReview = async () => {
+    try {
+      setReview((await api.getReview(chat.id)).review);
+    } catch (err) {
+      append({ type: "error", message: `Couldn't check for a pending review: ${(err as Error).message}` });
+    }
+  };
 
   const send = async (text: string) => {
     append({ type: "message", role: "user", content: text });
@@ -115,6 +127,8 @@ export function ChatView({ chat, influencer, initialMessage, onInitialMessageSen
       });
     } finally {
       abortRef.current = null;
+      // Read before the turn ends on screen, so an answered review does not flash back up.
+      await loadReview();
       setBusy(false);
       onActivity();
     }
@@ -153,6 +167,7 @@ export function ChatView({ chat, influencer, initialMessage, onInitialMessageSen
           {items.map((item, index) => (
             <TranscriptItem key={index} item={item} />
           ))}
+          {review && <ReviewCard key={review.id} review={review} hidden={busy} onSubmit={(text) => void send(text)} />}
           {busy && (
             <div className="activity thinking">
               <Loader2 className="spin" size={13} /> Thinking…

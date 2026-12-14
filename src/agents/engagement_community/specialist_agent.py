@@ -2,36 +2,33 @@
 # Aim: Design the content calendar to follow
 
 from dotenv import load_dotenv
-from typing import Any, Callable
-from opik.integrations.langchain import OpikTracer, track_langgraph
+from pathlib import Path
+from typing import Callable
 
-from langchain_openrouter import ChatOpenRouter
 from langchain.agents import create_agent
 from langchain.agents.middleware import ToolCallLimitMiddleware, wrap_model_call, ModelFallbackMiddleware
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 
-from ...models import REPLY_AGENT, PERSONA_FALLBACK_MODEL_1, PERSONA_FALLBACK_MODEL_2
+from ...models import chat_model, fallback_models
+from ...tracing import prompt_link, track, versioned_prompt
 from .tools import AgentTools
 from .state import EngagementState
 from .guardrails import moderate_reply
 from .utils import checkpointer
+from ..persona_summaries import stored_summary
 from ...memory_store import shared_memory_store
 
 load_dotenv()
 
-response_handling_model = ChatOpenRouter(
-    model=REPLY_AGENT,
+response_handling_model = chat_model(
+    "everyday",
     temperature=0.2,
     max_tokens=2048
 )
 
-model_fallback = ModelFallbackMiddleware(
-    ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_1),
-    ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_2),
-)
+model_fallback = ModelFallbackMiddleware(*fallback_models("everyday"))
 
-with open(r"src\agents\engagement_community\SYSTEM_PROMPT.md", "r") as f:
-    SYSTEM_PROMPT = f.read()
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("engagement_specialist/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
 
 all_tools = [
     AgentTools.get_comments,
@@ -70,12 +67,19 @@ def extend_system_prompt_config(
 ) -> ModelResponse:
     influencer_name = request.state.get("influencer_name")
 
-    personality = shared_memory_store.get(("content_production", influencer_name), "personality")
-    backstory = shared_memory_store.get(("content_production", influencer_name), "backstory")
+    # The stored summary, or the file itself while there is no valid one.
+    persona = []
+    for identity in ("PERSONALITY", "BACKSTORY"):
+        summary = stored_summary(shared_memory_store, influencer_name, identity)
+        path = Path(f"src/influencers/{influencer_name}/{identity}.md")
+        if summary:
+            persona.append(str(summary))
+        elif path.exists():
+            persona.append(path.read_text(encoding="utf-8"))
 
     persona_note = ""
-    if personality and backstory:
-        persona_note = f"\n\nIn any of your interactions, stick to the following personality: {personality.value} and {backstory.value}"
+    if len(persona) == 2:
+        persona_note = f"\n\nIn any of your interactions, stick to the following personality: {persona[0]} and {persona[1]}"
 
     request = request.override(system_prompt=f"{SYSTEM_PROMPT}{persona_note}")
     return handler(request)
@@ -86,6 +90,7 @@ response_engagement_agent = create_agent(
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
     middleware=[
+        prompt_link(SYSTEM_PROMPT_VERSION),
         moderate_reply,
         ToolCallLimitMiddleware(tool_name="reply_to_comment", run_limit=5),
         extend_system_prompt_config,
@@ -93,8 +98,8 @@ response_engagement_agent = create_agent(
         model_fallback,
     ],
     state_schema=EngagementState,
+    name="engagement_specialist",
     checkpointer=checkpointer,
 )
 
-opik_tracer = OpikTracer()
-response_engagement_agent = track_langgraph(response_engagement_agent, opik_tracer)
+response_engagement_agent = track(response_engagement_agent)

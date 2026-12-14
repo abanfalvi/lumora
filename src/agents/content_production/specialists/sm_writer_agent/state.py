@@ -1,9 +1,9 @@
-from langchain.agents import AgentState
+from ....send_backs import SendBackState
 from typing_extensions import NotRequired
 from typing import List, Annotated
 import operator
 
-class ContentCreatorState(AgentState):
+class ContentCreatorState(SendBackState):
     influencer_name: str
     voice_name: str
     content_id: str

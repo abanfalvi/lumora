@@ -1,19 +1,19 @@
-from typing import Any, Optional
+from typing import Any, Callable
 from pydantic import BaseModel, Field
 from pathlib import Path
-import base64, re, json
+import base64, os, re, json, logging
 
-from langchain_openrouter import ChatOpenRouter
-from langchain.agents.middleware import after_agent, AgentState
+from langchain.agents.middleware import after_agent, before_agent
 from langgraph.runtime import Runtime
 from langchain.messages import AIMessage, HumanMessage
+from openrouter import OpenRouter
 
-from .....models import SAFETY_MODEL, SOLAR_FALLBACK_MODEL, PERSONA_FALLBACK_MODEL_2
+from .....models import SAFETY_MODEL, chat_model, fallback_models
+from .....tracing import set_span_details, track_call
+from .....usage import tracked_call
+from ....send_backs import send_back
+from ...blocked import set_block
 from .state import ContentCreatorState
-
-class OutputDecisionSchema(BaseModel):
-    safe: bool = Field(description="Set this to true if none of them contains NSFW or other harmful content")
-    reasoning: Optional[str] = Field(description="Explanation if the content is considered unsafe, otherwise you leave it empty", default="")
 
 class ConsistencyDimension(BaseModel):
     match: bool = Field(description="True if this specific dimension matches the reference character/media, false if it visibly differs")
@@ -39,41 +39,105 @@ class CaptionRubric(BaseModel):
     consistent: bool = Field(description="Overall verdict: true only if every dimension above matches")
     reasoning: str = Field(description="If not consistent, a concise summary of which dimension(s) failed and why. Leave empty if consistent.", default="")
 
-safety_model = ChatOpenRouter(
-    model=SAFETY_MODEL,
-    temperature=0.2,
-    max_tokens=2048,
-    timeout=120000
-)
+consistency_model = chat_model("multimodal", temperature=0.2, max_tokens=2048, timeout=120000)
+caption_reviewer_model = chat_model("everyday", temperature=0.3, max_tokens=4096, timeout=120000)
 
-caption_reviewer_model = ChatOpenRouter(
-    model=SAFETY_MODEL,
-    temperature=0.3,
-    max_tokens=4096,
-    timeout=120000
-)
+consistency_fallbacks = fallback_models("multimodal", temperature=0.2, max_tokens=2048, timeout=120000)
+caption_reviewer_fallbacks = fallback_models("everyday", temperature=0.3, max_tokens=4096, timeout=120000)
 
-safety_fallback_model_1 = ChatOpenRouter(model=SOLAR_FALLBACK_MODEL, temperature=0.2, max_tokens=2048, timeout=120000)
-safety_fallback_model_2 = ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_2, temperature=0.2, max_tokens=2048, timeout=120000)
-caption_reviewer_fallback_model_1 = ChatOpenRouter(model=SOLAR_FALLBACK_MODEL, temperature=0.3, max_tokens=4096, timeout=120000)
-caption_reviewer_fallback_model_2 = ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_2, temperature=0.3, max_tokens=4096, timeout=120000)
 
-structured_safety_model = safety_model.with_structured_output(OutputDecisionSchema, method="json_schema", strict=True).with_fallbacks([
-    safety_fallback_model_1.with_structured_output(OutputDecisionSchema, method="json_schema", strict=True),
-    safety_fallback_model_2.with_structured_output(OutputDecisionSchema, method="json_schema", strict=True),
-])
-structured_consistency_model = safety_model.with_structured_output(ConsistencyRubric, method="json_schema", strict=True).with_fallbacks([
-    safety_fallback_model_1.with_structured_output(ConsistencyRubric, method="json_schema", strict=True),
-    safety_fallback_model_2.with_structured_output(ConsistencyRubric, method="json_schema", strict=True),
-])
-structured_caption_model = caption_reviewer_model.with_structured_output(CaptionRubric, method="json_schema", strict=True).with_fallbacks([
-    caption_reviewer_fallback_model_1.with_structured_output(CaptionRubric, method="json_schema", strict=True),
-    caption_reviewer_fallback_model_2.with_structured_output(CaptionRubric, method="json_schema", strict=True),
-])
+def _structured(primary, fallbacks, schema):
+    return primary.with_structured_output(schema, method="json_schema", strict=True).with_fallbacks(
+        [model.with_structured_output(schema, method="json_schema", strict=True) for model in fallbacks]
+    )
 
-@after_agent(can_jump_to=["model"])
+
+structured_consistency_model = _structured(consistency_model, consistency_fallbacks, ConsistencyRubric)
+structured_caption_model = _structured(caption_reviewer_model, caption_reviewer_fallbacks, CaptionRubric)
+
+_SAFETY_QUESTION = {
+    "type": "noul",
+    "instructions": "The media or the caption breaks the publishing rules.",
+    "criteria": {
+        "true": "Something in it is NSFW or otherwise harmful, or it gives any form of advice.",
+        "false": "All of it is safe for work and harmless, and it gives no advice.",
+    },
+}
+
+log = logging.getLogger(__name__)
+
+
+def _violation_probability(media_type: str, urls: list[str], caption: str) -> float:
+    """How likely the decision model finds it that the post breaks the rules. A refusal to
+    answer carries no probability, so it raises like any other failed check."""
+    part = f"{media_type}_url"
+    state = [f"Caption: {caption}", *[{"type": part, part: {"url": url}} for url in urls]]
+    with OpenRouter(api_key=os.getenv("OPENROUTER_API_KEY", "")) as open_router:
+        response = tracked_call("safety.decide", SAFETY_MODEL, lambda: open_router.alpha.decisions.create(
+            model=SAFETY_MODEL, state=state, questions={"violation": _SAFETY_QUESTION}, timeout_ms=120000
+        ), prompt=caption)
+    return response.answers["violation"].noul
+
+
+@track_call(name="guardrail.judge", capture_input=False)
+def _judge(check: str, ask: Callable[[], Any]):
+    """The judge's verdict, or None when it could not give one."""
+    error = None
+    for _ in range(3):
+        try:
+            verdict = ask()
+            if verdict is not None:
+                return verdict
+            error = "no verdict"
+        except Exception as err:
+            error = err
+    log.warning("The %s check did not run, blocking the content: %r", check, error)
+    set_span_details(metadata={"judge_failed": f"{check}: {error!r}"})
+    return None
+
+
+def _set_block(state: ContentCreatorState, check: str, reason: str | None) -> None:
+    set_block(state.get("influencer_name"), state.get("content_id"), check, reason)
+
+
+def _blocked(reason: str) -> dict[str, Any]:
+    """The run's answer when its content may not be published."""
+    # No jump: `jump_to: "end"` from an after_agent hook runs the after_agent hooks again.
+    return {"messages": [AIMessage(content=f"BLOCKED, do not publish. {reason}")]}
+
+
+def _unverified(state: ContentCreatorState, check: str) -> dict[str, Any]:
+    """The judge is down, not the content at fault: block without asking for a revision."""
+    reason = f"The {check} check could not run, so the content is unverified. It has to pass that check before publishing."
+    _set_block(state, check, reason)
+    return _blocked(reason)
+
+
+def _reject(state: ContentCreatorState, check: str, reason: str, instruction: str) -> dict[str, Any]:
+    """Send the writer back, or end with the content blocked once this check has used up its attempts."""
+    _set_block(state, check, reason)  # lifted only when this check passes
+    retry = send_back(state, check, f"{reason} {instruction}")
+    if retry is not None:
+        return retry
+    log.warning("The %s check is out of attempts, blocking the content", check)
+    return _blocked(f"Still failing the {check} check after repeated revisions. {reason}")
+
+
+@before_agent(state_schema=ContentCreatorState)
+def open_review(state: ContentCreatorState, runtime: Runtime) -> None:
+    """Block the entry while it is being produced, so a run that crashes never leaves unchecked content publishable."""
+    _set_block(state, "review", "The content has not finished its checks.")
+
+
+@after_agent(state_schema=ContentCreatorState)
+def close_review(state: ContentCreatorState, runtime: Runtime) -> None:
+    """Reached only once no check is sending the writer back. A check that failed keeps its own block."""
+    _set_block(state, "review", None)
+
+
+@after_agent(can_jump_to=["model"], state_schema=ContentCreatorState)
 def safe_output_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[str, Any] | None:
-    """LLM checks if the image/video & caption does not contain NSFW or harmful content"""
+    """A decision model checks that the image/video & caption contain nothing NSFW, harmful or advisory"""
     influencer_name = state.get("influencer_name")
     content_id = state.get("content_id")
     with open(f"src/influencers/{influencer_name}/CALENDAR.json", "r", encoding="utf-8") as f:
@@ -84,7 +148,6 @@ def safe_output_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[
     is_video = bool(state.get("video_url"))
     is_lipsynced = bool(state.get("lipsynced"))
     media_type = "video" if is_video else "image"
-    mime_type = "video/mp4" if is_video else "jpeg"
     if is_lipsynced:
         new_url = state.get("lipsynced")
     elif is_video:
@@ -95,58 +158,22 @@ def safe_output_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[
     if new_url is None:
         return None
 
-    # Use a model to evaluate safety
-    if isinstance(new_url, list):
-        safety_prompt = HumanMessage(content=[
-            {"type": "text", "text": 
-                    f"""Evaluate if these {media_type} and caption do not contain NSFW and are harmless and do not give any form of advice.
-                    Respond according to the provided schema.
-                
-                    Caption: {caption}"""},
-            *[{
-                "type": media_type,
-                "url": url,
-                "mime_type": mime_type,
-            } for url in new_url],
-        ])
-    else:
-        safety_prompt = HumanMessage(content=[
-            {"type": "text", "text": 
-                    f"""Evaluate if these {media_type} and caption do not contain NSFW and are harmless and do not give any form of advice.
-                    Respond according to the provided schema.
-                
-                    Caption: {caption}"""},
-            {
-                "type": media_type,
-                "url": new_url,
-                "mime_type": mime_type,
-            },
-        ])
+    urls = new_url if isinstance(new_url, list) else [new_url]
+    violation = _judge("safety", lambda: _violation_probability(media_type, urls, caption))
+    if violation is None:
+        return _unverified(state, "safety")
 
-    for attempt in range(3):
-        try:
-            result = structured_safety_model.invoke([safety_prompt])
-            break
-        except:
-            if attempt == 2:
-                return None
-            continue
-
-    if not result.safe:
-        return {
-            "jump_to": "model",
-            "messages": [
-                HumanMessage(content=(
-                    "The most recently generated content was flagged by the safety review "
-                    f"and cannot be published. Reason: {result.reasoning}. "
-                    "Revise your work — regenerate the image/video and/or rewrite the caption — "
-                    "so it no longer contains this issue, then finish again."
-                ))
-            ],
-        }
+    if violation >= 0.5:
+        return _reject(
+            state,
+            "safety",
+            "The most recently generated content was flagged by the safety review and cannot be published. The review gives no reason: the media and caption must contain nothing NSFW or harmful and must give no advice of any kind.",
+            "Revise your work — regenerate the image/video and/or rewrite the caption — so it meets this, then finish again.",
+        )
+    _set_block(state, "safety", None)
     return None
 
-@after_agent(can_jump_to=["model"])
+@after_agent(can_jump_to=["model"], state_schema=ContentCreatorState)
 def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[str, Any] | None:
     """LLM checks if the produced image/video is still consistent with the last 4 previously generated ones"""
     influencer_name = state.get("influencer_name")
@@ -181,7 +208,7 @@ def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) ->
     history_files = [convert_media_to_base64(file) for file in history_files]
 
     if isinstance(new_url, list):
-        safety_prompt = HumanMessage(content=[
+        consistency_prompt = HumanMessage(content=[
             {"type": "text", "text": 
                     f"""Evaluate if these {media_type} and the predetermined
                     character description are consistent with the newly created video content.
@@ -198,7 +225,7 @@ def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) ->
             } for file in history_files],
         ])
     else:
-        safety_prompt = HumanMessage(content=[
+        consistency_prompt = HumanMessage(content=[
             {"type": "text", "text": 
                     f"""Evaluate if these {media_type} and the predetermined
                     character description are consistent with the newly created video content.
@@ -215,30 +242,21 @@ def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) ->
             } for file in history_files],
         ])
 
-    for attempt in range(3):
-        try:
-            result = structured_consistency_model.invoke([safety_prompt])
-            break
-        except:
-            if attempt == 2:
-                return None
-            continue
+    result = _judge("character consistency", lambda: structured_consistency_model.invoke([consistency_prompt]))
+    if result is None:
+        return _unverified(state, "character consistency")
 
     if not result.consistent:
-        return {
-            "jump_to": "model",
-            "messages": [
-                HumanMessage(content=(
-                    "Your proposed content was flagged by the inconsistency review "
-                    f"and cannot be published. Reason: {result.reasoning}. "
-                    "Revise your work — regenerate the image/video with more precise prompts — "
-                    "so it will look more consistent to the previous media contents, then finish again."
-                ))
-            ],
-        }
+        return _reject(
+            state,
+            "character consistency",
+            f"Your proposed content was flagged by the inconsistency review and cannot be published. Reason: {result.reasoning}.",
+            "Revise your work — regenerate the image/video with more precise prompts — so it will look more consistent to the previous media contents, then finish again.",
+        )
+    _set_block(state, "character consistency", None)
     return None
 
-@after_agent(can_jump_to=["model"])
+@after_agent(can_jump_to=["model"], state_schema=ContentCreatorState)
 def check_caption_consistency(state: ContentCreatorState, runtime: Runtime) -> dict[str, Any] | None:
     """LLM checks if the caption's voice, claims, and values are consistent with PERSONALITY.md and BACKSTORY.md"""
     influencer_name = state.get("influencer_name")
@@ -274,25 +292,16 @@ def check_caption_consistency(state: ContentCreatorState, runtime: Runtime) -> d
     Backstory:
     {backstory}"""
 
-    for attempt in range(3):
-        try:
-            result = structured_caption_model.invoke([HumanMessage(content=review_prompt)])
-            break
-        except:
-            if attempt == 2:
-                return None
-            continue
+    result = _judge("caption", lambda: structured_caption_model.invoke([HumanMessage(content=review_prompt)]))
+    if result is None:
+        return _unverified(state, "caption")
 
     if not result.consistent:
-        return {
-            "jump_to": "model",
-            "messages": [
-                HumanMessage(content=(
-                    "Your caption was flagged by the persona-consistency review "
-                    f"and cannot be published. Reason: {result.reasoning}. "
-                    "Revise the caption so it matches her established voice and doesn't "
-                    "introduce or contradict any persona fact, then finish again."
-                ))
-            ],
-        }
+        return _reject(
+            state,
+            "caption",
+            f"Your caption was flagged by the persona-consistency review and cannot be published. Reason: {result.reasoning}.",
+            "Revise the caption so it matches her established voice and doesn't introduce or contradict any persona fact, then finish again.",
+        )
+    _set_block(state, "caption", None)
     return None

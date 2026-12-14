@@ -44,7 +44,7 @@ export function SkillsView() {
       <header className="page-header">
         <div>
           <h1>Skills</h1>
-          <p className="muted">Instructions the specialist agents load on their next runs. Add one by hand or let an agent draft it.</p>
+          <p className="muted">Instructions the specialist agents load on their next runs. Only the SM Content Writer accepts new or updated skills; the rest are read-only.</p>
         </div>
         <div className="page-header-actions">
           <button className="button" onClick={() => setEditor({ kind: "paste" })}>
@@ -80,6 +80,7 @@ export function SkillsView() {
           <section key={agent.id} className="skill-group">
             <h3>
               {agent.label} <span className="muted">· {agent.department_label} · {agentSkills.length}</span>
+              {!agent.editable && <span className="badge">read-only</span>}
               {!agent.loads_skills && <span className="badge warn">doesn't load skills yet</span>}
             </h3>
             {agentSkills.length === 0 ? (

@@ -153,6 +153,25 @@ def test_skill_lifecycle(client):
     assert client.get("/api/skills").json() == []
 
 
+def test_only_sm_writer_accepts_skill_changes(client):
+    agents = {a["id"]: a for a in client.get("/api/skills/agents").json()}
+    assert agents["sm_writer_agent"]["editable"] is True
+    assert agents["backstory_agent"]["editable"] is False
+
+    assert client.post("/api/skills", json={"agent": "backstory_agent", "content": SKILL}).status_code == 403
+    assert (
+        client.post("/api/skills/draft", json={"agent": "personality_agent", "request": "teach it something"}).status_code
+        == 403
+    )
+
+    backstory_skills = skills_module.SKILLS_ROOT / "persona_identity" / "specialists" / "backstory_agent" / "skills"
+    backstory_skills.mkdir(parents=True)
+    (backstory_skills / "EXISTING.md").write_text(SKILL, encoding="utf-8")
+    assert client.put("/api/skills/backstory_agent/EXISTING", json={"content": SKILL}).status_code == 403
+    assert client.delete("/api/skills/backstory_agent/EXISTING").status_code == 403
+    assert client.get("/api/skills/backstory_agent/EXISTING").status_code == 200
+
+
 @pytest.mark.parametrize(
     "content",
     ["no frontmatter at all", "---\nname: X\n---\nbody", "---\nname: X\ndescription: d\n---\n"],

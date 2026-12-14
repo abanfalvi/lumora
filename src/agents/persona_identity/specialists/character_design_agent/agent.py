@@ -2,14 +2,15 @@
 # Aim: Design the body and face of the character and their general visual identity
 
 from dotenv import load_dotenv
-from opik.integrations.langchain import OpikTracer, track_langgraph
+from pathlib import Path
 
-from langchain_openrouter import ChatOpenRouter
 from langchain.agents import create_agent
 from langchain.agents.middleware import ToolErrorMiddleware, ModelFallbackMiddleware, dynamic_prompt
 from langchain.agents.middleware.types import ModelRequest
 
-from .....models import CHARACTER_DESIGN_AGENT, PERSONA_FALLBACK_MODEL_1, PERSONA_FALLBACK_MODEL_2
+from .....models import chat_model, fallback_models
+from .....tracing import prompt_link, track, versioned_prompt
+from ....send_backs import reset_send_backs
 from .tools import AgentTools
 from .state import CharacterState
 from ...utils import checkpointer, on_tool_error, verify_artifact, render_available_skills
@@ -17,21 +18,17 @@ from .....memory_store import shared_memory_store
 
 load_dotenv()
 
-character_design_model = ChatOpenRouter(
-    model=CHARACTER_DESIGN_AGENT,
+character_design_model = chat_model(
+    "everyday",
     temperature=0.4,
     max_tokens=4096,
     frequency_penalty=0.3
 )
 
-model_fallback = ModelFallbackMiddleware(
-    ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_1),
-    ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_2),
-)
+model_fallback = ModelFallbackMiddleware(*fallback_models("everyday"))
 
 
-with open(r"src\agents\persona_identity\specialists\character_design_agent\SYSTEM_PROMPT.md", "r") as f:
-    SYSTEM_PROMPT = f.read()
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("character_design_agent/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
 
 SKILLS_PATH = r"src\agents\persona_identity\specialists\character_design_agent\skills"
 
@@ -55,11 +52,11 @@ character_design_agent = create_agent(
     model=character_design_model,
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
-    middleware=[inject_available_skills, ToolErrorMiddleware(on_error=on_tool_error, tools=["append_content", "edit_character_design"]), model_fallback, verify_artifact],
+    middleware=[prompt_link(SYSTEM_PROMPT_VERSION), reset_send_backs, inject_available_skills, ToolErrorMiddleware(on_error=on_tool_error, tools=["append_content", "edit_character_design"]), model_fallback, verify_artifact],
+    name="character_design_agent",
     state_schema=CharacterState,
     checkpointer=checkpointer,
     store=shared_memory_store,
 )
 
-opik_tracer = OpikTracer()
-character_design_agent = track_langgraph(character_design_agent, opik_tracer)
+character_design_agent = track(character_design_agent)

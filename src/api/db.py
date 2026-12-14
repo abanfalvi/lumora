@@ -69,11 +69,15 @@ def import_existing_influencers() -> None:
                 )
 
 
-def avatar_path(slug: str | None) -> Path | None:
-    """The first sample image the persona workflow generated, if any yet."""
+def sample_paths(slug: str | None) -> list[Path]:
+    """The sample images the persona workflow generated, if any yet."""
     if not slug:
-        return None
-    samples = sorted((INFLUENCERS_DIR / slug / "img").glob("sample_*.jpg"))
+        return []
+    return sorted((INFLUENCERS_DIR / slug / "img").glob("sample_*.jpg"))
+
+
+def avatar_path(slug: str | None) -> Path | None:
+    samples = sample_paths(slug)
     return samples[0] if samples else None
 
 

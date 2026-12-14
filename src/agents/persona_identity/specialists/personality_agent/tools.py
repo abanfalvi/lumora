@@ -2,37 +2,21 @@ from langgraph.types import Command
 from langchain_core.messages import ToolMessage, HumanMessage
 from langchain.tools import tool, ToolRuntime
 
-from langchain_core.documents import Document
-import json, frontmatter, os, base64, wave, io
+import os, base64, wave, io
 from dotenv import load_dotenv
-from typing import Optional, Literal
 from openrouter import OpenRouter
 
 from ...utils import FileEditingTools, check_previous_influencers_persona
 from .state import PersonalityState
+from .....models import VOICE_NAMES, model_for
+from .....usage import tracked_call
 
 load_dotenv()
-
-VOICE_NAMES = Literal[
-    "Achernar",
-    "Aoede",
-    "Autonoe",
-    "Callirrhoe",
-    "Despina",
-    "Erinome",
-    "Gacrux",
-    "Kore",
-    "Laomedeia",
-    "Leda",
-    "Pulcherrima",
-    "Sulafat",
-    "Vindemiatrix",
-    "Zephyr",
-]
 
 class AgentTools:
 
     @tool
+    @staticmethod
     def read_influencer_personality(runtime: ToolRuntime[None, PersonalityState]) -> str:
         "Read the influencer's PERSONALITY.md file content"
         influencer_name = runtime.state.get("influencer_name")
@@ -45,18 +29,21 @@ class AgentTools:
             return FileEditingTools.read_file(f"src/influencers/{influencer_name}/PERSONALITY.md")
 
     @tool
+    @staticmethod
     def append_content(content: str, runtime: ToolRuntime[None, PersonalityState]) -> str:
         "Append new content to the end of the influencer's PERSONALITY.md file"
         influencer_name = runtime.state.get("influencer_name")
         return FileEditingTools.append_filecontent(content, filepath=f"src/influencers/{influencer_name}/PERSONALITY.md")
 
     @tool
+    @staticmethod
     def edit_influencer_personality(to_replace: str, replace_with: str, runtime: ToolRuntime[None, PersonalityState]) -> str:
         "Replace an exact snippet of text in the influencer's PERSONALITY.md file with new text"
         influencer_name = runtime.state.get("influencer_name")
         return FileEditingTools.edit_filecontent(to_replace, replace_with, filepath=f"src/influencers/{influencer_name}/PERSONALITY.md")
 
     @tool
+    @staticmethod
     def check_existing_influencers(runtime: ToolRuntime[None, PersonalityState]) -> str:
         "Check the already-designed character/personality/backstory summaries of every other existing influencer, so this one's values, traits, and communication style aren't too similar to any of them. Call before finalizing Core Values, Personality Traits, and Consistency Anchors."
         influencer_name = runtime.state.get("influencer_name")
@@ -76,7 +63,8 @@ class AgentTools:
             api_key=os.getenv("OPENROUTER_API_KEY", ""),
         ) as open_router:
 
-            res = open_router.tts.create_speech(input=speech_input, model="google/gemini-3.1-flash-tts-preview", response_format="pcm", speed=1, voice=voice_name)
+            model = model_for("audio")
+            res = tracked_call("speech.preview", model, lambda: open_router.tts.create_speech(input=speech_input, model=model, response_format="pcm", speed=1, voice=voice_name), prompt=speech_input)
             res.read()
 
             wav_buffer = io.BytesIO()
@@ -95,6 +83,7 @@ class AgentTools:
         return output_path, audio_b64
 
     @tool
+    @staticmethod
     def preview_voice(voice_name: VOICE_NAMES, runtime: ToolRuntime[None, PersonalityState]) -> Command:
         "Generate (or reuse a cached) sample voice clip for the given voice name via Gemini TTS and return the audio for you to listen. This only lets you audition a candidate — it does NOT commit to it. Call select_influencer_voice exactly once, after you've decided, to actually set the voice."
         output_path, audio_b64 = AgentTools._generate_voice_sample(voice_name)
@@ -114,6 +103,7 @@ class AgentTools:
         })
 
     @tool
+    @staticmethod
     def select_influencer_voice(voice_name: VOICE_NAMES, runtime: ToolRuntime[None, PersonalityState]) -> Command:
         "Commit to the final voice for this influencer, after auditioning candidates with preview_voice. Call this exactly once, after you've decided."
         return Command(update={

@@ -2,36 +2,33 @@
 # Aim: Design the media and text contents to post
 
 from dotenv import load_dotenv
-from typing import Any
-from opik.integrations.langchain import OpikTracer, track_langgraph
+from pathlib import Path
 
-from langchain_openrouter import ChatOpenRouter
 from langchain.agents import create_agent
 from langchain.agents.middleware import TodoListMiddleware, ToolCallLimitMiddleware, ModelFallbackMiddleware
 
-from .....models import SM_CONTENT_WRITER_AGENT, MIMO_FALLBACK_MODEL
+from .....models import chat_model, fallback_models
+from .....tracing import prompt_link, track, versioned_prompt
+from ....send_backs import reset_send_backs
 from .tools import AgentTools
 from .state import ContentCreatorState
 from ...utils import checkpointer
-from .guardrails import consistency_check_guardrail, safe_output_guardrail, check_caption_consistency
+from .guardrails import consistency_check_guardrail, safe_output_guardrail, check_caption_consistency, open_review, close_review
 from .....memory_store import shared_memory_store
 
 load_dotenv()
 
-sm_content_writer_model = ChatOpenRouter(
-    model=SM_CONTENT_WRITER_AGENT,
+sm_content_writer_model = chat_model(
+    "multimodal",
     temperature=0.4,
     max_tokens=4096,
     timeout=120000,
     frequency_penalty=0.3
 )
 
-model_fallback = ModelFallbackMiddleware(
-    ChatOpenRouter(model=MIMO_FALLBACK_MODEL),
-)
+model_fallback = ModelFallbackMiddleware(*fallback_models("multimodal"))
 
-with open(r"src\agents\content_production\specialists\sm_writer_agent\SYSTEM_PROMPT.md", "r") as f:
-    SYSTEM_PROMPT = f.read()
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("sm_content_writer/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
 
 all_tools = [
     AgentTools.load_available_skills,
@@ -53,6 +50,10 @@ sm_content_writer_agent = create_agent(
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
     middleware=[
+        prompt_link(SYSTEM_PROMPT_VERSION),
+        reset_send_backs,
+        open_review,
+        close_review,
         safe_output_guardrail,
         consistency_check_guardrail,
         check_caption_consistency,
@@ -60,10 +61,10 @@ sm_content_writer_agent = create_agent(
         TodoListMiddleware(),
         model_fallback,
     ],
+    name="sm_content_writer_agent",
     state_schema=ContentCreatorState,
     checkpointer=checkpointer,
     store=shared_memory_store
 )
 
-opik_tracer = OpikTracer()
-sm_content_writer_agent = track_langgraph(sm_content_writer_agent, opik_tracer)
+sm_content_writer_agent = track(sm_content_writer_agent)

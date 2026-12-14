@@ -1,4 +1,4 @@
-# AI Influencer Agency
+# AI Influencer Agency - Lumora
 
 A multi-agent system that designs, launches and runs the content operation for AI-generated influencer
 personas. Each influencer has a fixed character, personality, backstory and voice, and every post has
@@ -88,9 +88,9 @@ The orchestrator is the only agent the user talks to. It routes each request to 
 
 Its state holds **one active influencer** at a time. Content and engagement requests are refused until
 one exists, and starting a new persona replaces the active one, so it asks before overwriting. It can
-also read the persona files directly to answer questions about who the influencer is. It relays the
-persona draft to the user in full during review and passes the user's verdict back. It does not
-approve anything itself or invent feedback.
+also read the persona files directly to answer questions about who the influencer is. During review
+it points the user to the review panel and passes their verdict back. It does not approve anything
+itself or invent feedback.
 
 ### Persona & Identity: creating an influencer
 
@@ -100,8 +100,7 @@ A LangGraph workflow ([persona_workflow.py](src/agents/persona_identity/persona_
 Character Design ─┬─► Personality ─┐
                   ├─► Backstory  ──┼─► human review ── approve ─► lessons learned
                   └─► sample images│        │
-                                   │        └ reject ─► router LLM picks the owner of the feedback
-                                   │                    └─► re-run only that specialist ─► review again
+                                   │        └ reject ─► re-run only the rejected specialists ─► review again
 ```
 
 1. **Character Design** goes first, because it decides who the person is. It creates the influencer
@@ -114,10 +113,12 @@ Character Design ─┬─► Personality ─┐
    left open for later reveal).
 3. In parallel, four **sample images** are generated from the character description, with the same
    look in different settings, clothes and poses.
-4. **Human review.** The workflow pauses (a LangGraph interrupt) with all three documents. If you
-   approve, it moves to lessons learned. If you reject with feedback, a small router model decides
-   whether the feedback is about visuals, inner values or life story. Only that specialist reruns with
-   your feedback appended, and you review again.
+4. **Human review.** The workflow pauses (a LangGraph interrupt) and the chat shows a review panel
+   with one tab per profile, filled from the profile summaries, plus the sample images. You approve or
+   reject each profile (a rejection needs feedback) and submit them together. If everything is approved,
+   the persona is finalized. Otherwise only the rejected specialists rerun, each with its own feedback,
+   and you review again; a rejected character is redone before the other two. Feedback typed into the
+   chat without naming a profile is assigned by a small router model.
 
 ### Content Production: planning and posting
 
@@ -129,8 +130,11 @@ A **manager** coordinates two specialists and does the publishing itself.
 - **Social Media Content Writer** produces *one* calendar entry at a time. It has tools for image
   generation and editing, image-to-video, speech, lip-sync and captions. It works against the persona
   files, so the face and voice stay the same across posts. It can compress its own context when it grows long.
-- **Guardrails** run on the writer's output before it is accepted. If one fails, the writer is sent back to fix it:
-  - a **safety check** for NSFW or harmful content
+- **Guardrails** run on the writer's output before it is accepted. If one fails, the writer is sent back to fix it, at
+  most three times per check. If it still fails, or a check's judge model is unavailable, the calendar entry is
+  `BLOCKED`: the manager's tools refuse to publish its media or caption or to mark it posted, until that check passes:
+  - a **safety check** for NSFW or harmful content and for advice, answered by a decision model
+    (`heygen/heygen-decision-1-turbo`) as a probability, with no explanation
   - a **character-consistency check** that compares generated media with the reference character on
     face, skin tone, hair, build and distinguishing marks. Outfit, pose and lighting are allowed to vary.
   - a **caption check** against the personality: voice and tone, factual claims, values
@@ -172,9 +176,27 @@ get them injected into their prompt, and the writer lists and loads them on dema
   each specialist get child threads (`<thread>:backstory_agent`, ...), so a paused persona review survives a restart.
 - **Shared store.** A Postgres-backed LangGraph store holds cross-agent memory such as persona details and the
   auditor's traces.
-- **Models.** [models.py](src/models.py) assigns an OpenRouter model to every role. Agents have
-  fallback models that take over when the primary fails.
-- **Tracing.** Every run is traced in Opik, and token usage per agent is logged to `logs/token_usage.jsonl`.
+- **Models.** Every role belongs to a group that shares one OpenRouter model, set on the **Models** page of
+  the web app. A change applies from the next model call. Fallback models in
+  [models.py](src/models.py) take over when a text model fails.
+
+  | Group | Used by |
+  | --- | --- |
+  | Strong reasoner | orchestrator, content production manager, persona review router |
+  | Everyday reasoner | the other text-only agents, summaries, skill writer, caption check |
+  | Multimodal | content writer, personality agent, character-consistency check |
+  | Image | persona samples, post images, image edits |
+  | Audio | voice previews and speech (Gemini TTS voices) |
+  | Video | post videos |
+
+  Lip-sync (fal), the safety check (HeyGen) and comment moderation (Mistral) use fixed models. **Refresh list** fetches OpenRouter's
+  models with their input and output prices and offers each group only the ones that can do its job. The list
+  and your choices are stored in `checkpoints/`.
+- **Tracing.** Every run is traced in Opik, including the image, video, speech and moderation calls made straight
+  through provider SDKs. System prompts are registered as Opik prompt versions, so a trace shows which version ran.
+  Setup is in [tracing.py](src/tracing.py).
+- **Usage and cost.** Every model call adds a line to `logs/token_usage.jsonl`: agent, department, thread, model,
+  tokens and cost in USD ([usage.py](src/usage.py)). `cost` is null where the provider reports no price (fal and Mistral calls).
 
 ## Project layout
 
@@ -190,8 +212,9 @@ src/
 ├── influencers/<name>/  per influencer: CHARACTER.md, PERSONALITY.md, BACKSTORY.md,
 │                        CALENDAR.json, CONTENT_STRATEGY.md, img/, social_contents/
 ├── memory_store.py      shared Postgres store
-├── models.py            model per role, fallbacks, Opik setup
-└── api/                 FastAPI backend for the web app (influencer projects, chats, skills)
+├── models.py            model groups, the selected model per group, fallbacks
+├── model_catalog.py     OpenRouter's model lists and prices
+└── api/                 FastAPI backend for the web app (influencer projects, chats, skills, models)
 frontend/                React + Vite web app (Lumora)
 ```
 

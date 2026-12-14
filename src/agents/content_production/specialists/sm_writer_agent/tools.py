@@ -3,46 +3,23 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langchain_core.messages import ToolMessage, HumanMessage, AIMessage, RemoveMessage
 from langchain_core.messages.utils import get_buffer_string
 from langchain.tools import tool, ToolRuntime
-from langchain_openrouter import ChatOpenRouter
 
-import wave, io, os, base64, time, httpx, json, re
+import wave, io, os, base64, time, json
 from dotenv import load_dotenv
-from typing import List, Optional, Literal
+from typing import List, Literal
 from openrouter import OpenRouter, utils
 import fal_client
 from datetime import datetime
 from pathlib import Path
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from ...utils import FileEditingTools, SkillLoadingTools
+from ....persona_summaries import read_persona
 from .state import ContentCreatorState
-from .....models import IMAGE_GEN_MODEL, VIDEO_GEN_MODEL, LIPSYNC_MODEL, MEMORY_MANAGEMENT_MODEL, PERSONA_FALLBACK_MODEL_1, PERSONA_FALLBACK_MODEL_2
+from .....models import LIPSYNC_MODEL, chat_model, model_for
+from .....usage import tracked_call
 
 load_dotenv()
-
-class CharacterFeatures(BaseModel):
-    consistency_anchors: List[str] = Field(
-        description="The fixed features that MUST appear identically in every generated asset (e.g. exact hair color hex, skin tone hex, eye color, distinguishing marks, build) — the highest-priority details for image/video prompt consistency."
-    )
-    face_features: List[str] = Field(
-        description="Condensed, prompt-ready face descriptors: shape, skin tone/texture, eye color and shape, brows, nose, mouth, cheekbones/jawline, chin — as short visual phrases usable directly in a generation prompt."
-    )
-    hair: List[str] = Field(
-        description="Hair color (hex), texture, length, default style, and the allowed variation range (e.g. ponytail, braid) usable in a generation prompt."
-    )
-    body: List[str] = Field(
-        description="Height, build/frame, proportions, muscle tone, posture, and body skin tone — condensed to prompt-ready visual phrases."
-    )
-    signature_outfits: List[str] = Field(
-        description="Named signature looks with their exact garments, colors (hex where given), and styling details, ready to drop into an image/video prompt (e.g. 'Training Day: high-waisted black leggings, fitted white cropped tank...')."
-    )
-    accessories_and_makeup: List[str] = Field(
-        default_factory=list,
-        description="Fixed/recurring accessories (rings, jewelry, footwear) and default makeup style, as prompt-ready phrases."
-    )
-    negative_constraints: List[str] = Field(
-        description="Things that must never appear in generated visuals (e.g. no tattoos, no freckles, no heavy makeup) — usable as negative-prompt guidance."
-    )
 
 class EditContentCalendar(BaseModel):
     pass
@@ -53,7 +30,7 @@ _KEEP_RECENT_MESSAGES = 12
 _MIN_HISTORY_TO_COMPRESS = 6
 """Below this many older messages, compression isn't worth the summarization call."""
 
-_compression_model = ChatOpenRouter(model="inclusionai/ling-3.0-flash", temperature=0.2)
+_compression_model = chat_model("everyday", temperature=0.2)
 
 _COMPRESSION_PROMPT = """You are compressing the working conversation history of a social-media content writer agent, so it can keep going without losing track of what's already been decided or produced.
 
@@ -134,31 +111,37 @@ def update_calendar(influencer_name: str, aim: Literal["append", "edit"], conten
     return None
 
 
+def _create_image(name: str, prompt: str, path: str, reference_urls: list[str]) -> str:
+    "Make a JPEG with the image model, edited from the reference images if there are any. Saves it to `path` and returns its hosted URL."
+    model = model_for("image")
+    references = [{"type": "image_url", "image_url": {"url": url}} for url in reference_urls]
+    with OpenRouter(api_key=os.getenv("OPENROUTER_API_KEY", "")) as open_router:
+        res = tracked_call(name, model, lambda: open_router.images.generate(
+            model=model,
+            prompt=prompt,
+            input_references=references or None,
+            n=1,
+            aspect_ratio="1:1",
+            output_format="jpeg",
+            timeout_ms=90000,
+            retries=utils.RetryConfig("backoff", utils.BackoffStrategy(500, 5000, 1.5, 30000), False),
+        ), prompt=prompt)
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(res.data[0].b64_json))
+    return fal_client.upload_file(path)
+
+
 class AgentTools:
 
     @tool
+    @staticmethod
     def generate_image(prompt: str, filename: str, runtime: ToolRuntime[None, ContentCreatorState]) -> Command:
         "Generate an image from a text prompt via OpenRouter and save it as '{filename}.jpg' under the influencer's social_contents/images folder. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the image for you to inspect and stores its hosted URL in state as img_url."
         influencer_name = runtime.state.get("influencer_name")
         full_output_path = f"src/influencers/{influencer_name}/social_contents/images"
         os.makedirs(full_output_path, exist_ok=True)
         today = datetime.now().strftime("%Y%m%d_%H%M%S")
-        with OpenRouter(api_key=os.getenv("OPENROUTER_API_KEY", "")) as open_router:
-            res = open_router.images.generate(
-                model=IMAGE_GEN_MODEL,
-                prompt=prompt,
-                n=1,
-                aspect_ratio="1:1",
-                output_format="jpeg",
-                timeout_ms=90000,
-                retries=utils.RetryConfig("backoff", utils.BackoffStrategy(500, 5000, 1.5, 30000), False),
-            )
-            b64_json = res.data[0].b64_json
-            image_bytes = base64.b64decode(b64_json)
-            with open(f"{full_output_path}/{today}_{filename}.jpg", "wb") as f:
-                f.write(image_bytes)
-
-        img_url = fal_client.upload_file(f"{full_output_path}/{today}_{filename}.jpg")
+        img_url = _create_image("image.generate", prompt, f"{full_output_path}/{today}_{filename}.jpg", [])
 
         update_calendar(influencer_name, "append", runtime.state.get("content_id"), is_caption=False, url=img_url)
 
@@ -180,6 +163,7 @@ class AgentTools:
         )
 
     @tool
+    @staticmethod
     def edit_image(prompt: str, filename: str, runtime: ToolRuntime[None, ContentCreatorState]) -> Command:
         "Edit an image per the given prompt, grounded against the influencer's most recently generated images (or, if none exist yet, her locked reference photos), and save the result as '{filename}.jpg' under the influencer's social_contents/images folder. Reference images are fetched automatically — no other tool call needed first. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the edited image for you to inspect and updates its hosted URL in state as img_url."
         influencer_name = runtime.state.get("influencer_name")
@@ -197,19 +181,7 @@ class AgentTools:
 
         today = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-        result = fal_client.submit(
-            "meta/muse-image/edit",
-            arguments={
-                "prompt": prompt,
-                "image_urls": image_urls,
-                "num_images": 1,
-            },
-        ).get()
-
-        edited_url = result["images"][0]["url"]
-        image_bytes = httpx.get(edited_url).content
-        with open(f"{prev_images_folder}/{today}_{filename}.jpg", "wb") as f:
-            f.write(image_bytes)
+        edited_url = _create_image("image.edit", prompt, f"{prev_images_folder}/{today}_{filename}.jpg", image_urls)
 
         update_calendar(influencer_name, "append", runtime.state.get("content_id"), is_caption=False, url=edited_url)
 
@@ -229,6 +201,7 @@ class AgentTools:
         })
 
     @tool
+    @staticmethod
     def generate_video(prompt: str, filename: str, duration: int, runtime: ToolRuntime[None, ContentCreatorState], from_image: bool = False) -> Command:
         "Generate a short video from a text prompt via OpenRouter and save it as '{filename}.mp4' under the influencer's social_contents/videos folder. Set from_image=True to animate the most recently generated image (img_url in state) as the video's first frame instead of generating from text alone. duration is in seconds and capped at 10. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the video for you to inspect and stores its hosted URL in state as video_url."
         assert duration <= 10, "Duration must be max 10 seconds long"
@@ -239,29 +212,34 @@ class AgentTools:
         today = datetime.now().strftime("%Y%m%d_%H%M%S")
 
         with OpenRouter(api_key=os.getenv("OPENROUTER_API_KEY", "")) as open_router:
-            job = open_router.video_generation.generate(
-                model=VIDEO_GEN_MODEL,
-                prompt=prompt,
-                aspect_ratio="9:16",
-                resolution="720p",
-                frame_images=[{
-                    "image_url": {"url": runtime.state.get("img_url")[-1]},
-                    "type": "image_url",
-                    "frame_type": "first_frame",
-                }] if from_image else None,
-                duration=duration,
-                timeout_ms=60000,
-                retries=retries,
-                generate_audio=False
-            )
+            def run_video_job():
+                job = open_router.video_generation.generate(
+                    model=model,
+                    prompt=prompt,
+                    aspect_ratio="9:16",
+                    resolution="720p",
+                    frame_images=[{
+                        "image_url": {"url": runtime.state.get("img_url")[-1]},
+                        "type": "image_url",
+                        "frame_type": "first_frame",
+                    }] if from_image else None,
+                    duration=duration,
+                    timeout_ms=60000,
+                    retries=retries,
+                    generate_audio=False
+                )
 
-            poll_interval_s = 10
-            max_attempts = 30  # ~5 minutes of polling before giving up
-            for _ in range(max_attempts):
-                if job.status in ("completed", "failed", "cancelled", "expired"):
-                    break
-                time.sleep(poll_interval_s)
-                job = open_router.video_generation.get_generation(job_id=job.id, timeout_ms=30000, retries=retries)
+                poll_interval_s = 10
+                max_attempts = 30  # ~5 minutes of polling before giving up
+                for _ in range(max_attempts):
+                    if job.status in ("completed", "failed", "cancelled", "expired"):
+                        break
+                    time.sleep(poll_interval_s)
+                    job = open_router.video_generation.get_generation(job_id=job.id, timeout_ms=30000, retries=retries)
+                return job
+
+            model = model_for("video")
+            job = tracked_call("video.generate", model, run_video_job, prompt=prompt)
 
             if job.status != "completed":
                 raise RuntimeError(f"Video generation for '{filename}' did not complete (status: {job.status}, error: {job.error})")
@@ -295,6 +273,7 @@ class AgentTools:
         )
 
     @tool
+    @staticmethod
     def generate_audio(speech_input: str, filename: str, runtime: ToolRuntime[None, ContentCreatorState]) -> Command:
         "Generate a speech clip for the given text using the influencer's selected voice (voice_name in state) via Gemini TTS, and save it as '{filename}.wav' under the influencer's social_contents/audio folder. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the audio for you to listen to and stores its hosted URL and duration in state as audio_url and audio_duration."
         influencer_name = runtime.state.get("influencer_name")
@@ -305,7 +284,8 @@ class AgentTools:
             api_key=os.getenv("OPENROUTER_API_KEY", ""),
         ) as open_router:
 
-            res = open_router.tts.create_speech(input=speech_input, model="google/gemini-3.1-flash-tts-preview", response_format="pcm", speed=1, voice=runtime.state.get("voice_name"))
+            model = model_for("audio")
+            res = tracked_call("speech.generate", model, lambda: open_router.tts.create_speech(input=speech_input, model=model, response_format="pcm", speed=1, voice=runtime.state.get("voice_name")), prompt=speech_input)
             res.read()
 
             wav_buffer = io.BytesIO()
@@ -343,18 +323,19 @@ class AgentTools:
         )
 
     @tool
+    @staticmethod
     def lipsync_video_wth_audio(filename: str, runtime: ToolRuntime[None, ContentCreatorState]) -> Command:
         "Lip-sync the most recently generated video (video_url in state) to the most recently generated audio (audio_url in state) and save the result as '{filename}.mp4' under the influencer's social_contents/lipsynced folder. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the synced video for you to inspect and stores its URL in state as lipsynced."
         influencer_name = runtime.state.get("influencer_name")
         full_output_path = f"src/influencers/{influencer_name}/social_contents/lipsynced"
         os.makedirs(full_output_path, exist_ok=True)
-        result = fal_client.submit(
+        result = tracked_call("video.lipsync", LIPSYNC_MODEL, lambda: fal_client.submit(
             LIPSYNC_MODEL,
             arguments={
                 "video_url": runtime.state.get("video_url"),
                 "audio_url": runtime.state.get("audio_url"),
             },
-        ).get()
+        ).get())
 
         lipsynced_url = result["video"]["url"]
         update_calendar(influencer_name, "append", runtime.state.get("content_id"), is_caption=False, url=lipsynced_url)
@@ -377,6 +358,7 @@ class AgentTools:
         )
 
     @tool
+    @staticmethod
     def read_captions(runtime: ToolRuntime[None, ContentCreatorState]) -> str:
         "Read the influencer's CAPTION.md file content"
         influencer_name = runtime.state.get("influencer_name")
@@ -390,6 +372,7 @@ class AgentTools:
             return FileEditingTools.read_file(f"{influencer_folder}/CAPTION.md")
 
     @tool
+    @staticmethod
     def append_content(content: str, runtime: ToolRuntime[None, ContentCreatorState]) -> str:
         "Append new content to the end of the influencer's CAPTION.md file."
         influencer_name = runtime.state.get("influencer_name")
@@ -403,6 +386,7 @@ class AgentTools:
         return FileEditingTools.append_filecontent(content, filepath=f"{influencer_folder}/CAPTION.md")
 
     @tool
+    @staticmethod
     def edit_captions(to_replace: str, replace_with: str, runtime: ToolRuntime[None, ContentCreatorState]) -> str:
         "Replace an exact snippet of text in the influencer's CAPTION.md file with new text"
         influencer_name = runtime.state.get("influencer_name")
@@ -417,37 +401,15 @@ class AgentTools:
         return FileEditingTools.edit_filecontent(to_replace, replace_with, filepath=f"{influencer_folder}/CAPTION.md")
 
     @tool
+    @staticmethod
     def read_persona_info(identity: Literal["CHARACTER", "PERSONALITY", "BACKSTORY"], runtime: ToolRuntime[None, ContentCreatorState]) -> str:
         "Read the influencer's PERSONALITY.md, BACKSTORY.md or CHARACTER.md file content"
         influencer_name = runtime.state.get("influencer_name")
 
-        stored_persona_info = runtime.store.get(("content_production", influencer_name), identity.lower())
-        if stored_persona_info:
-            return json.dumps(stored_persona_info.value)
-
-        persona_path = f"src/influencers/{influencer_name}/{identity}.md"
-
-        with open(persona_path, "r", encoding="utf-8") as f:
-            persona = f.read()
-
-        # Extract the key aspects from it and save it for long term
-        extracter_model = ChatOpenRouter(model=MEMORY_MANAGEMENT_MODEL, temperature=.2)
-        extraction_prompt = f"Based on the provided schema, fill in the sections with the information about this influencer. Fill in those that you found information about:\n\n {persona}"
-
-        structured_extracter_model = extracter_model.with_structured_output(schema=CharacterFeatures, method="json_schema").with_fallbacks([
-            ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_1, temperature=.2).with_structured_output(schema=CharacterFeatures, method="json_schema"),
-            ChatOpenRouter(model=PERSONA_FALLBACK_MODEL_2, temperature=.2).with_structured_output(schema=CharacterFeatures, method="json_schema"),
-        ])
-        result = structured_extracter_model.invoke(extraction_prompt)
-        runtime.store.put(
-            ("content_production", influencer_name,),
-            identity.lower(),
-            result.model_dump(),
-        )
-
-        return persona
+        return read_persona(runtime.store, influencer_name, identity)
 
     @tool
+    @staticmethod
     def compress_context(runtime: ToolRuntime[None, ContentCreatorState]) -> Command:
         "Compress your own conversation history when it's grown overwhelming: too many piled-up generated images/videos/audio, several rounds of guardrail back-and-forth, or you're struggling to find the relevant detail buried earlier in the thread. Condenses everything older into a structured summary (post brief, persona details already established, media generated, caption status, open guardrail feedback, next steps) and keeps only the most recent messages intact. Call it yourself, on your own judgment — there's no fixed schedule for it. Takes no arguments."
         messages = list(runtime.state.get("messages", []))
@@ -456,6 +418,10 @@ class AgentTools:
             return Command(update={"messages": [ToolMessage(content="Conversation is too short to compress.", tool_call_id=runtime.tool_call_id)]})
 
         current_call, history = messages[-1], messages[:-1]
+
+        # Replacing the history while other tool calls of this turn are pending would leave their results orphaned.
+        if len(getattr(current_call, "tool_calls", None) or []) > 1:
+            return Command(update={"messages": [ToolMessage(content="Call compress_context on its own, with no other tool calls in the same turn. Nothing was compressed.", tool_call_id=runtime.tool_call_id)]})
 
         if len(history) < _MIN_HISTORY_TO_COMPRESS:
             return Command(update={"messages": [ToolMessage(content="Not enough conversation history yet to make compression worthwhile.", tool_call_id=runtime.tool_call_id)]})
@@ -486,11 +452,13 @@ class AgentTools:
         })
 
     @tool
+    @staticmethod
     def load_available_skills() -> List[dict] | str:
         "List the names and descriptions of the personality skills available to load"
         return SkillLoadingTools.load_skill_names(r"src\agents\content_production\specialists\sm_writer_agent\skills")
 
     @tool
+    @staticmethod
     def load_skill_content(skill_name: str) -> str:
         "Load the full content of a specific personality skill by name"
         return SkillLoadingTools.load_skill(skill_name, r"src\agents\content_production\specialists\sm_writer_agent\skills")

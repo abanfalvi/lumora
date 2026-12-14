@@ -16,6 +16,9 @@ SKILL_AGENTS = {
     "sm_writer_agent": ("content_production", "SM Content Writer", True),
 }
 
+# The only agent whose skills the user can create, update or delete.
+EDITABLE_AGENTS = {"sm_writer_agent"}
+
 DEPARTMENT_LABELS = {
     "persona_identity": "Persona & Identity",
     "content_production": "Content Production",
@@ -36,6 +39,14 @@ def _skill_path(agent: str, skill_id: str) -> Path:
     if not _SKILL_ID.match(skill_id):
         raise HTTPException(400, "Skill ids are uppercase letters, digits and underscores")
     return _skills_dir(agent) / f"{skill_id}.md"
+
+
+def _require_editable(agent: str) -> None:
+    if agent not in SKILL_AGENTS:
+        raise HTTPException(404, f"Unknown agent: {agent}")
+    if agent not in EDITABLE_AGENTS:
+        label = SKILL_AGENTS[agent][1]
+        raise HTTPException(403, f"{label} skills are read-only; only the SM Content Writer accepts new or changed skills")
 
 
 def _normalize_id(name: str) -> str:
@@ -83,6 +94,7 @@ def list_agents():
             "department": department,
             "department_label": DEPARTMENT_LABELS[department],
             "loads_skills": loads_skills,
+            "editable": agent in EDITABLE_AGENTS,
             "skill_count": len(list(folder.glob("*.md"))) if folder.exists() else 0,
         })
     return agents
@@ -115,6 +127,7 @@ class SkillIn(BaseModel):
 @router.post("", status_code=201)
 def create_skill(body: SkillIn):
     post = _parse(body.content)
+    _require_editable(body.agent)
     skill_id = _normalize_id(str(post.metadata["name"]))
     if not skill_id:
         raise HTTPException(422, "The skill's `name` needs at least one letter or digit")
@@ -132,6 +145,7 @@ class SkillUpdate(BaseModel):
 
 @router.put("/{agent}/{skill_id}")
 def update_skill(agent: str, skill_id: str, body: SkillUpdate):
+    _require_editable(agent)
     path = _skill_path(agent, skill_id)
     if not path.exists():
         raise HTTPException(404, "Skill not found")
@@ -142,6 +156,7 @@ def update_skill(agent: str, skill_id: str, body: SkillUpdate):
 
 @router.delete("/{agent}/{skill_id}", status_code=204)
 def delete_skill(agent: str, skill_id: str):
+    _require_editable(agent)
     path = _skill_path(agent, skill_id)
     if path.exists():
         path.unlink()
@@ -156,8 +171,7 @@ class DraftIn(BaseModel):
 async def draft_skill(body: DraftIn):
     """Have the skill-writer model draft a skill. Nothing is saved: the draft
     goes back to the page for review, then through create_skill."""
-    if body.agent not in SKILL_AGENTS:
-        raise HTTPException(404, f"Unknown agent: {body.agent}")
+    _require_editable(body.agent)
     from src.self_evolution import draft_skill as write_draft
 
     try:

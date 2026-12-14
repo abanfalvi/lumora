@@ -4,6 +4,7 @@ import { api } from "./api";
 import { navigate, useRoute } from "./route";
 import type { Chat, Influencer } from "./types";
 import { ChatView } from "./components/ChatView";
+import { ModelsView } from "./components/ModelsView";
 import { NewChatHome } from "./components/NewChatHome";
 import { NewInfluencerModal } from "./components/NewInfluencerModal";
 import { Sidebar } from "./components/Sidebar";
@@ -148,6 +149,8 @@ export default function App() {
     switch (route.view) {
       case "skills":
         return <SkillsView />;
+      case "models":
+        return <ModelsView />;
       case "chat":
         return chat && chatInfluencer && chat.id === route.id ? (
           <ChatView
