@@ -3,7 +3,7 @@
 /checkpoints
 /src/influencers
 /assets/voice_samples
-
+logs
 # Byte-compiled / cache
 __pycache__/
 *.py[cod]

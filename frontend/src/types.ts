@@ -78,7 +78,6 @@ export interface SkillAgent {
   department: string;
   department_label: string;
   loads_skills: boolean;
-  editable: boolean;
   skill_count: number;
 }
 

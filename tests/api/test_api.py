@@ -141,9 +141,9 @@ def test_skill_lifecycle(client):
     assert created.json()["id"] == "HOOK_VARIETY"
 
     assert client.post("/api/skills", json={"agent": "sm_writer_agent", "content": SKILL}).status_code == 409
-    agents = {a["id"]: a for a in client.get("/api/skills/agents").json()}
-    assert agents["sm_writer_agent"]["skill_count"] == 1
-    assert agents["backstory_agent"]["skill_count"] == 0
+    agents = client.get("/api/skills/agents").json()
+    assert [a["id"] for a in agents] == ["sm_writer_agent"]
+    assert agents[0]["skill_count"] == 1
 
     edited = SKILL.replace("three", "five")
     assert client.put("/api/skills/sm_writer_agent/HOOK_VARIETY", json={"content": edited}).status_code == 200
@@ -153,23 +153,18 @@ def test_skill_lifecycle(client):
     assert client.get("/api/skills").json() == []
 
 
-def test_only_sm_writer_accepts_skill_changes(client):
-    agents = {a["id"]: a for a in client.get("/api/skills/agents").json()}
-    assert agents["sm_writer_agent"]["editable"] is True
-    assert agents["backstory_agent"]["editable"] is False
-
-    assert client.post("/api/skills", json={"agent": "backstory_agent", "content": SKILL}).status_code == 403
+def test_other_agents_skills_are_not_exposed(client):
+    assert client.post("/api/skills", json={"agent": "backstory_agent", "content": SKILL}).status_code == 404
     assert (
         client.post("/api/skills/draft", json={"agent": "personality_agent", "request": "teach it something"}).status_code
-        == 403
+        == 404
     )
 
     backstory_skills = skills_module.SKILLS_ROOT / "persona_identity" / "specialists" / "backstory_agent" / "skills"
     backstory_skills.mkdir(parents=True)
     (backstory_skills / "EXISTING.md").write_text(SKILL, encoding="utf-8")
-    assert client.put("/api/skills/backstory_agent/EXISTING", json={"content": SKILL}).status_code == 403
-    assert client.delete("/api/skills/backstory_agent/EXISTING").status_code == 403
-    assert client.get("/api/skills/backstory_agent/EXISTING").status_code == 200
+    assert client.get("/api/skills/backstory_agent/EXISTING").status_code == 404
+    assert client.get("/api/skills").json() == []
 
 
 @pytest.mark.parametrize(
@@ -177,7 +172,7 @@ def test_only_sm_writer_accepts_skill_changes(client):
     ["no frontmatter at all", "---\nname: X\n---\nbody", "---\nname: X\ndescription: d\n---\n"],
 )
 def test_skill_needs_name_description_and_body(client, content):
-    assert client.post("/api/skills", json={"agent": "backstory_agent", "content": content}).status_code == 422
+    assert client.post("/api/skills", json={"agent": "sm_writer_agent", "content": content}).status_code == 422
 
 
 def test_skill_paths_cannot_escape_the_skills_folder(client):

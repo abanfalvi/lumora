@@ -40,9 +40,7 @@ const TITLES: Record<SkillEditorMode["kind"], string> = {
 };
 
 export function SkillEditor({ mode, agents, onClose, onSaved }: Props) {
-  const editableAgents = agents.filter((a) => a.editable);
-  const canEdit = mode.kind !== "edit" || (agents.find((a) => a.id === mode.skill.agent)?.editable ?? false);
-  const [agent, setAgent] = useState(mode.kind === "edit" ? mode.skill.agent : editableAgents[0]?.id ?? "");
+  const [agent, setAgent] = useState(mode.kind === "edit" ? mode.skill.agent : agents[0]?.id ?? "");
   const [content, setContent] = useState(mode.kind === "paste" ? TEMPLATE : "");
   const [requestText, setRequestText] = useState("");
   const [drafting, setDrafting] = useState(false);
@@ -104,15 +102,15 @@ export function SkillEditor({ mode, agents, onClose, onSaved }: Props) {
       wide
       footer={
         <>
-          {mode.kind === "edit" && canEdit && (
+          {mode.kind === "edit" && (
             <button className="button ghost danger push-left" onClick={remove}>
               <Trash2 size={16} /> Delete
             </button>
           )}
           <button className="button ghost" onClick={onClose}>
-            Close
+            Cancel
           </button>
-          {showEditor && canEdit && (
+          {showEditor && (
             <button className="button primary" onClick={save} disabled={saving || loading || !content.trim()}>
               {saving ? "Saving…" : "Save skill"}
             </button>
@@ -124,7 +122,7 @@ export function SkillEditor({ mode, agents, onClose, onSaved }: Props) {
         <label>
           Agent
           <select value={agent} onChange={(e) => setAgent(e.target.value)} disabled={mode.kind === "edit"}>
-            {(mode.kind === "edit" ? agents : editableAgents).map((a) => (
+            {agents.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.label} · {a.department_label}
                 {a.loads_skills ? "" : " (doesn't load skills yet)"}
@@ -159,16 +157,11 @@ export function SkillEditor({ mode, agents, onClose, onSaved }: Props) {
                 <Loader2 className="spin" size={18} />
               </div>
             ) : (
-              <textarea className="code" rows={18} value={content} onChange={(e) => setContent(e.target.value)} spellCheck={false} readOnly={!canEdit} />
+              <textarea className="code" rows={18} value={content} onChange={(e) => setContent(e.target.value)} spellCheck={false} />
             )}
           </label>
         )}
 
-        {mode.kind === "edit" && !canEdit && (
-          <p className="hint">
-            This agent's skills are read-only. Only the SM Content Writer accepts new or updated skills.
-          </p>
-        )}
         <p className="hint">
           The frontmatter needs a <code>name</code> (used as the file name) and a <code>description</code> that says
           when to use the skill.
