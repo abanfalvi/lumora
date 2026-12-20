@@ -111,7 +111,7 @@ GROUPS: dict[Group, ModelGroup] = {
 # Not selectable.
 SAFETY_MODEL = "heygen/heygen-decision-1-turbo"
 ROUTER_MODEL = "respan/span-02"
-LIPSYNC_MODEL = "fal-ai/sync-lipsync/v2"  # fal ai model
+LIPSYNC_MODEL = "heygen/heygen-avatar-6-turbo"  # talking avatar from audio + image/video, via OpenRouter
 PROMPT_GUARD = "mistral-moderation-2603"  # via Mistral
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "checkpoints"

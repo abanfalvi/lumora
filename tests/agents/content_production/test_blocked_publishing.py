@@ -31,11 +31,11 @@ def test_the_manager_refuses_to_send_a_blocked_post_to_buffer(tmp_path, monkeypa
         sent.append(text)
         return "published"
 
-    async def buffer():
+    async def buffer(provider, credentials, current_credentials=None):
         return [create_post]
 
     call = AIMessage(content="", tool_calls=[{"name": "create_post", "args": {"text": "hello"}, "id": "1"}])
-    monkeypatch.setattr(manager, "get_buffer_mcp", buffer)
+    monkeypatch.setattr(manager, "_load_publishing_tools", buffer)
     monkeypatch.setattr(manager, "content_manager_model", FakeModel(messages=iter([call] + [AIMessage("done")] * 5)))
     monkeypatch.setattr(manager, "checkpointer", InMemorySaver())
 
@@ -51,6 +51,41 @@ def test_the_manager_refuses_to_send_a_blocked_post_to_buffer(tmp_path, monkeypa
     [reply] = [m for m in result["messages"] if isinstance(m, ToolMessage)]
     assert reply.status == "error" and "BLOCKED" in reply.content
     assert sent == []
+
+
+def test_the_manager_cannot_publish_to_another_influencers_channel(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    sent = []
+
+    @tool
+    def create_post(channelId: str, text: str) -> str:
+        "Publish a post."
+        sent.append(channelId)
+        return "published"
+
+    async def buffer(provider, credentials, current_credentials=None):
+        return [create_post]
+
+    calls = [
+        AIMessage(content="", tool_calls=[{"name": "create_post", "args": {"channelId": c, "text": "hi"}, "id": c}])
+        for c in ("theirs", "mine")
+    ]
+    monkeypatch.setattr(manager, "_load_publishing_tools", buffer)
+    monkeypatch.setattr(manager, "content_manager_model", FakeModel(messages=iter(calls + [AIMessage("done")] * 5)))
+    monkeypatch.setattr(manager, "checkpointer", InMemorySaver())
+    resolved = manager.ResolvedConnection("buffer", 1, "mine", "Ada", {}, "t")
+
+    async def run():
+        agent = await manager.build_content_manager_agent("ada", resolved)
+        return await agent.ainvoke(
+            {"messages": "publish", "influencer_name": "ada", "active_step": "content_creation"},
+            config={"configurable": {"thread_id": "t"}},
+        )
+
+    result = asyncio.run(run())
+    replies = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+    assert [r.status for r in replies] == ["error", "success"]
+    assert sent == ["mine"]
 
 
 def test_the_writer_closes_its_review_only_after_every_check():

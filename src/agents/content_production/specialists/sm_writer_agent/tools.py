@@ -17,6 +17,7 @@ from ...utils import FileEditingTools, SkillLoadingTools
 from ....persona_summaries import read_persona
 from .state import ContentCreatorState
 from .....models import LIPSYNC_MODEL, chat_model, model_for
+from .....cancellation import raise_if_stopped
 from .....usage import tracked_call
 
 load_dotenv()
@@ -131,6 +132,17 @@ def _create_image(name: str, prompt: str, path: str, reference_urls: list[str]) 
     return fal_client.upload_file(path)
 
 
+def _wait_for_video(open_router: OpenRouter, job, retries, max_attempts: int = 30):
+    "Poll an OpenRouter video job every 10 seconds until it reaches a final status or `max_attempts` runs out. Returns the job as last seen."
+    for _ in range(max_attempts):
+        if job.status in ("completed", "failed", "cancelled", "expired"):
+            break
+        time.sleep(10)
+        raise_if_stopped()
+        job = open_router.video_generation.get_generation(job_id=job.id, timeout_ms=30000, retries=retries)
+    return job
+
+
 class AgentTools:
 
     @tool
@@ -229,14 +241,7 @@ class AgentTools:
                     generate_audio=False
                 )
 
-                poll_interval_s = 10
-                max_attempts = 30  # ~5 minutes of polling before giving up
-                for _ in range(max_attempts):
-                    if job.status in ("completed", "failed", "cancelled", "expired"):
-                        break
-                    time.sleep(poll_interval_s)
-                    job = open_router.video_generation.get_generation(job_id=job.id, timeout_ms=30000, retries=retries)
-                return job
+                return _wait_for_video(open_router, job, retries)  # ~5 minutes before giving up
 
             model = model_for("video")
             job = tracked_call("video.generate", model, run_video_job, prompt=prompt)
@@ -325,19 +330,48 @@ class AgentTools:
     @tool
     @staticmethod
     def lipsync_video_wth_audio(filename: str, runtime: ToolRuntime[None, ContentCreatorState]) -> Command:
-        "Lip-sync the most recently generated video (video_url in state) to the most recently generated audio (audio_url in state) and save the result as '{filename}.mp4' under the influencer's social_contents/lipsynced folder. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the synced video for you to inspect and stores its URL in state as lipsynced."
+        "Make a talking-avatar video from the most recently generated audio (audio_url in state) and the most recently generated video (video_url in state) — or, if no video exists yet, the most recently generated image (img_url in state) — so the person speaks the audio, and save the result as '{filename}.mp4' under the influencer's social_contents/lipsynced folder. The result is a new clip as long as the audio, not the original footage re-timed. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the synced video for you to inspect and stores its hosted URL in state as lipsynced."
         influencer_name = runtime.state.get("influencer_name")
         full_output_path = f"src/influencers/{influencer_name}/social_contents/lipsynced"
         os.makedirs(full_output_path, exist_ok=True)
-        result = tracked_call("video.lipsync", LIPSYNC_MODEL, lambda: fal_client.submit(
-            LIPSYNC_MODEL,
-            arguments={
-                "video_url": runtime.state.get("video_url"),
-                "audio_url": runtime.state.get("audio_url"),
-            },
-        ).get())
+        today = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-        lipsynced_url = result["video"]["url"]
+        audio_url = runtime.state.get("audio_url")
+        video_url = runtime.state.get("video_url")
+        img_urls = runtime.state.get("img_url")
+        if not audio_url:
+            raise RuntimeError("There is no audio to lip-sync to yet. Call generate_audio first.")
+        if video_url:
+            visual = {"type": "video_url", "video_url": {"url": video_url}}
+        elif img_urls:
+            visual = {"type": "image_url", "image_url": {"url": img_urls[-1]}}
+        else:
+            raise RuntimeError("There is no video or image to animate yet. Call generate_video or generate_image first.")
+
+        retries = utils.RetryConfig("backoff", utils.BackoffStrategy(500, 5000, 1.5, 30000), False)
+        with OpenRouter(api_key=os.getenv("OPENROUTER_API_KEY", "")) as open_router:
+            def run_avatar_job():
+                job = open_router.video_generation.generate(
+                    model=LIPSYNC_MODEL,
+                    input_references=[{"type": "audio_url", "audio_url": {"url": audio_url}}, visual],
+                    resolution="1080p",
+                    timeout_ms=60000,
+                    retries=retries,
+                )
+                return _wait_for_video(open_router, job, retries, max_attempts=60)  # ~10 minutes: the clip is as long as the audio
+
+            job = tracked_call("video.lipsync", LIPSYNC_MODEL, run_avatar_job)
+
+            if job.status != "completed":
+                raise RuntimeError(f"Lipsync for '{filename}' did not complete (status: {job.status}, error: {job.error})")
+
+            video_res = open_router.video_generation.get_video_content(job_id=job.id, timeout_ms=60000, retries=retries)
+            video_res.read()
+
+        with open(f"{full_output_path}/{today}_{filename}.mp4", "wb") as f:
+            f.write(video_res.content)
+        lipsynced_url = fal_client.upload_file(f"{full_output_path}/{today}_{filename}.mp4")
+
         update_calendar(influencer_name, "append", runtime.state.get("content_id"), is_caption=False, url=lipsynced_url)
 
         return Command(

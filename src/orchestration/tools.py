@@ -61,7 +61,8 @@ class AgentTools:
 
         config = persona_workflow_config(runtime.config["configurable"]["thread_id"])
 
-        if persona_gen_workflow.get_state(config).next:
+        # Not `.next`: that is also set when a stopped or failed run never got to its review.
+        if persona_gen_workflow.get_state(config).interrupts:
             return Command(update={
                 "messages": [
                     ToolMessage(
@@ -134,7 +135,7 @@ class AgentTools:
 
         config = persona_workflow_config(runtime.config["configurable"]["thread_id"])
 
-        if not persona_gen_workflow.get_state(config).next:
+        if not persona_gen_workflow.get_state(config).interrupts:
             return Command(update={
                 "messages": [
                     ToolMessage(
@@ -207,7 +208,7 @@ class AgentTools:
 
         thread_id = runtime.config["configurable"]["thread_id"]
         content_manager_thread_id = f"{thread_id}:content_manager_agent"
-        content_manager_agent = await get_content_manager_agent()
+        content_manager_agent = await get_content_manager_agent(runtime.state.get("influencer_name"))
         writer = runtime.stream_writer
         result = {}
         async for mode, data in content_manager_agent.astream({

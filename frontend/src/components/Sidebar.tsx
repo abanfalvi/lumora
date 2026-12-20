@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Cpu, FlaskConical, PanelLeft, Plus, Search, Sparkles, SquarePen, X } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronRight, Cpu, FlaskConical, PanelLeft, Plug, Plus, Search, Sparkles, SquarePen, X } from "lucide-react";
 import { href, type Route } from "../route";
 import type { Chat, Influencer } from "../types";
 import { InfluencerList } from "./InfluencerList";
@@ -34,7 +34,11 @@ export function Sidebar({
 }: SidebarProps) {
   const [query, setQuery] = useState<string | null>(null);
   const [contextOpen, setContextOpen] = useState(
-    () => route.view === "skills" || localStorage.getItem(CONTEXT_OPEN_KEY) === "true",
+    () =>
+      route.view === "skills" ||
+      route.view === "connectors" ||
+      route.view === "connector" ||
+      localStorage.getItem(CONTEXT_OPEN_KEY) === "true",
   );
   const toggleContext = () => {
     localStorage.setItem(CONTEXT_OPEN_KEY, String(!contextOpen));
@@ -90,10 +94,21 @@ export function Sidebar({
                 <FlaskConical size={16} /> Skills
               </a>
             </li>
+            <li>
+              <a
+                className={`sub-item with-icon ${route.view === "connectors" || route.view === "connector" ? "active" : ""}`}
+                href={href({ view: "connectors" })}
+              >
+                <Plug size={16} /> Connectors
+              </a>
+            </li>
           </ul>
         )}
         <a className={`nav-item ${route.view === "models" ? "active" : ""}`} href={href({ view: "models" })}>
           <Cpu size={18} /> Models
+        </a>
+        <a className={`nav-item ${route.view === "calendar" ? "active" : ""}`} href={href({ view: "calendar" })}>
+          <CalendarDays size={18} /> Calendar
         </a>
       </nav>
 

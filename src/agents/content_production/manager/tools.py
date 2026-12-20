@@ -106,7 +106,7 @@ class ManagerTools:
             "messages": [
                 ToolMessage(content=f"{content_id} has been set to POSTED", tool_call_id=runtime.tool_call_id)
             ],
-            "active_step": "trace_auditing"
+            # "active_step": "trace_auditing"
         })
 
     @tool

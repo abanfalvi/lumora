@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { greeting } from "../format";
+import { useOrchestratorModel } from "../useOrchestratorModel";
 import type { Influencer } from "../types";
 import { Composer } from "./Composer";
 import { InfluencerPicker } from "./InfluencerPicker";
@@ -18,6 +19,7 @@ interface Props {
 export function NewChatHome({ influencers, selectedId: requestedId, onSelect, onStart, onNewInfluencer }: Props) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const modelName = useOrchestratorModel();
 
   const selected = influencers.find((i) => i.id === requestedId) ?? influencers[0];
   const selectedId = selected?.id ?? null;
@@ -50,6 +52,7 @@ export function NewChatHome({ influencers, selectedId: requestedId, onSelect, on
           onSend={start}
           busy={starting}
           canSend={selectedId !== null}
+          modelName={modelName ?? undefined}
           accessory={
             <InfluencerPicker
               influencers={influencers}

@@ -11,6 +11,7 @@ from langchain.agents.middleware.types import ModelRequest
 
 from .....models import chat_model, fallback_models
 from .....tracing import prompt_link, track, versioned_prompt
+from ....turn_guard import TurnGuard
 from ....send_backs import reset_send_backs
 from .tools import AgentTools
 from .state import BackstoryState
@@ -62,6 +63,7 @@ backstory_agent = create_agent(
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
     middleware=[
+        TurnGuard(),
         prompt_link(SYSTEM_PROMPT_VERSION),
         reset_send_backs,
         inject_character_design,

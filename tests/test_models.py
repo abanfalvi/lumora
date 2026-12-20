@@ -153,3 +153,17 @@ def test_a_withdrawn_choice_is_flagged(client, openrouter):
 
     video = groups(client.post("/api/models/refresh"))["video"]
     assert (video["model"], video["listed"]) == ("lab/animator", False)
+
+
+def test_the_orchestrator_endpoint_reports_the_reasoning_group(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(models, "DATA_DIR", tmp_path)
+    # No catalog fetched yet: the id doubles as the display name.
+    default = models.GROUPS["reasoning"].default
+    assert client.get("/api/models/orchestrator").json() == {"id": default, "name": default}
+
+
+def test_the_orchestrator_endpoint_follows_the_selection(client, openrouter, monkeypatch, tmp_path):
+    monkeypatch.setattr(models, "DATA_DIR", tmp_path)
+    client.post("/api/models/refresh")
+    client.put("/api/models/reasoning", json={"model": "lab/writer"})
+    assert client.get("/api/models/orchestrator").json() == {"id": "lab/writer", "name": "lab/writer"}

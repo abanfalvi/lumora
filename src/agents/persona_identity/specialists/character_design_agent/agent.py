@@ -10,6 +10,7 @@ from langchain.agents.middleware.types import ModelRequest
 
 from .....models import chat_model, fallback_models
 from .....tracing import prompt_link, track, versioned_prompt
+from ....turn_guard import TurnGuard
 from ....send_backs import reset_send_backs
 from .tools import AgentTools
 from .state import CharacterState
@@ -52,7 +53,7 @@ character_design_agent = create_agent(
     model=character_design_model,
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
-    middleware=[prompt_link(SYSTEM_PROMPT_VERSION), reset_send_backs, inject_available_skills, ToolErrorMiddleware(on_error=on_tool_error, tools=["append_content", "edit_character_design"]), model_fallback, verify_artifact],
+    middleware=[TurnGuard(), prompt_link(SYSTEM_PROMPT_VERSION), reset_send_backs, inject_available_skills, ToolErrorMiddleware(on_error=on_tool_error, tools=["append_content", "edit_character_design"]), model_fallback, verify_artifact],
     name="character_design_agent",
     state_schema=CharacterState,
     checkpointer=checkpointer,

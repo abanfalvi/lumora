@@ -1,13 +1,17 @@
 import asyncio
 import importlib
 import json
+import logging
 import re
+from functools import partial
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, turns
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api")
 
@@ -70,6 +74,34 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
 
+def _transcript(messages: list) -> list[dict]:
+    """The checkpointed messages as the rows the chat shows."""
+    items = []
+    for message in messages:
+        kind = message.__class__.__name__
+        if kind == "AIMessage":
+            for call in getattr(message, "tool_calls", None) or []:
+                items.append(_tool_call_event(call))
+            content = _content_to_text(message.content)
+            if content:
+                items.append({"type": "message", "role": "assistant", "content": content})
+        elif kind == "HumanMessage":
+            content = _CONTEXT_PREFIX.sub("", _content_to_text(message.content), count=1)
+            items.append({"type": "message", "role": "user", "content": content})
+    return items
+
+
+def _chat_transcript(messages: list, logged: list[dict]) -> list[dict]:
+    """The chat as it looked while its turns ran: logged turns are replayed from
+    the log, and anything said before the log began comes from the checkpoint."""
+    start = next((turn["earlier"] for turn in logged if turn["earlier"] is not None), None)
+    items = _transcript(messages if start is None else messages[:start])
+    for turn in logged:
+        items.append({"type": "message", "role": "user", "content": turn["text"]})
+        items.extend(turn["events"])
+    return items
+
+
 # ---------- influencers ----------
 
 class InfluencerIn(BaseModel):
@@ -104,7 +136,9 @@ def get_avatar(influencer_id: int):
 
 
 @router.delete("/influencers/{influencer_id}", status_code=204)
-def delete_influencer(influencer_id: int):
+async def delete_influencer(influencer_id: int):
+    for chat in db.list_chats(influencer_id):
+        await turns.stop(chat["id"])
     db.delete_influencer(influencer_id)
 
 
@@ -131,7 +165,8 @@ def get_chat(chat_id: int):
 
 
 @router.delete("/chats/{chat_id}", status_code=204)
-def delete_chat(chat_id: int):
+async def delete_chat(chat_id: int):
+    await turns.stop(chat_id)
     db.delete_chat(chat_id)
 
 
@@ -140,19 +175,7 @@ async def get_messages(chat_id: int):
     chat = get_chat(chat_id)
     agent = await get_orchestrator()
     snapshot = await agent.aget_state({"configurable": {"thread_id": chat["thread_id"]}})
-    items = []
-    for message in (snapshot.values or {}).get("messages", []):
-        kind = message.__class__.__name__
-        if kind == "AIMessage":
-            for call in getattr(message, "tool_calls", None) or []:
-                items.append(_tool_call_event(call))
-            content = _content_to_text(message.content)
-            if content:
-                items.append({"type": "message", "role": "assistant", "content": content})
-        elif kind == "HumanMessage":
-            content = _CONTEXT_PREFIX.sub("", _content_to_text(message.content), count=1)
-            items.append({"type": "message", "role": "user", "content": content})
-    return items
+    return _chat_transcript((snapshot.values or {}).get("messages", []), db.list_turns(chat_id))
 
 
 # ---------- human review of a new persona ----------
@@ -212,15 +235,26 @@ class MessageIn(BaseModel):
     content: str = Field(min_length=1)
 
 
+def _turn_response(events) -> StreamingResponse:
+    async def frames():
+        async for event in events:
+            yield _sse(event)
+
+    return StreamingResponse(frames(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
 @router.post("/chats/{chat_id}/messages")
 async def send_message(chat_id: int, body: MessageIn):
     chat = get_chat(chat_id)
     influencer = db.get_influencer(chat["influencer_id"])
     text = body.content.strip()
+    if turns.running(chat_id):
+        raise HTTPException(409, "This chat is still working on your previous message.")
     if chat["title"] == "New chat":
         db.touch_chat(chat_id, title=text[:60] + ("…" if len(text) > 60 else ""))
     else:
         db.touch_chat(chat_id)
+    turn_id = db.start_turn(chat_id, text)
 
     async def events():
         config = {"configurable": {"thread_id": chat["thread_id"]}}
@@ -230,8 +264,15 @@ async def send_message(chat_id: int, body: MessageIn):
             values = snapshot.values or {}
             if influencer["slug"] and values.get("influencer_name") != influencer["slug"]:
                 await agent.aupdate_state(config, {"influencer_name": influencer["slug"]})
-            seen = len(values.get("messages", []))
+            before = values.get("messages", [])
+            seen = len(before)
             outcome: dict = {}
+            linked = bool(influencer["slug"])
+            db.set_turn_start(turn_id, seen)
+            # Only for someone who rejoins the turn: the transcript its other events are added to.
+            logged = [turn for turn in db.list_turns(chat_id) if turn["id"] != turn_id]
+            history = _chat_transcript(before, logged)
+            yield {"type": "history", "items": [*history, {"type": "message", "role": "user", "content": text}]}
 
             async for mode, data in agent.astream(
                 {"messages": [("user", _with_context(influencer, text))]},
@@ -243,30 +284,47 @@ async def send_message(chat_id: int, body: MessageIn):
                     messages = data.get("messages", [])
                     for message in messages[seen:]:
                         for call in getattr(message, "tool_calls", None) or []:
-                            yield _sse(_tool_call_event(call))
+                            yield _tool_call_event(call)
                     seen = len(messages)
+                    # The persona workflow picks the influencer's folder name itself;
+                    # the first time it does, tie that persona to this project. Done
+                    # at once: publishing later in this turn looks up the project's
+                    # channel by that name.
+                    new_slug = data.get("influencer_name")
+                    if new_slug and not linked:
+                        linked = True
+                        db.link_influencer(influencer["id"], new_slug)
+                        yield {"type": "influencer_linked", "slug": new_slug}
                 elif mode == "custom" and isinstance(data, dict) and data.get("step"):
-                    yield _sse({"type": "step", "name": str(data["step"]).removeprefix("call_")})
+                    yield {"type": "step", "name": str(data["step"]).removeprefix("call_")}
 
             if not outcome:
                 raise RuntimeError("The orchestrator finished without returning a response.")
             reply = _content_to_text(outcome["messages"][-1].content).strip()
-            yield _sse({
+            yield {
                 "type": "message",
                 "role": "assistant",
                 "content": reply or "(no text reply — see the steps above for what ran)",
-            })
-
-            # The persona workflow picks the influencer's folder name itself;
-            # the first time it does, tie that persona to this project.
-            new_slug = outcome.get("influencer_name")
-            if new_slug and not influencer["slug"]:
-                db.link_influencer(influencer["id"], new_slug)
-                yield _sse({"type": "influencer_linked", "slug": new_slug})
+            }
         except Exception as exc:
-            yield _sse({"type": "error", "message": f"Something went wrong talking to the orchestrator: {exc}"})
+            logger.exception("Turn %s of chat %s failed", turn_id, chat_id)
+            yield {"type": "error", "message": f"Something went wrong talking to the orchestrator: {exc}"}
         finally:
             db.touch_chat(chat_id)
-        yield _sse({"type": "done"})
+        yield {"type": "done"}
 
-    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+    turn = turns.start(chat_id, events(), record=partial(db.record_turn_event, turn_id))
+    # The sender already shows the transcript.
+    return _turn_response(event async for event in turn.follow() if event["type"] != "history")
+
+
+@router.get("/chats/{chat_id}/stream")
+async def rejoin_turn(chat_id: int):
+    """The running turn's transcript and then its events from the start, or 204 when nothing is running."""
+    turn = turns.running(chat_id)
+    return Response(status_code=204) if turn is None else _turn_response(turn.follow())
+
+
+@router.post("/chats/{chat_id}/stop", status_code=204)
+async def stop_turn(chat_id: int):
+    await turns.stop(chat_id)

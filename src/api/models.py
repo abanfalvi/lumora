@@ -33,6 +33,21 @@ def get_models():
     return _settings()
 
 
+# The group src/orchestration builds the orchestrator's model from.
+ORCHESTRATOR_GROUP = "reasoning"
+
+
+@router.get("/orchestrator")
+def get_orchestrator_model():
+    """The model the orchestrator currently runs on, with its display name."""
+    selected = models.model_for(ORCHESTRATOR_GROUP)
+    name = next(
+        (option["name"] for option in models.options(ORCHESTRATOR_GROUP) if option["id"] == selected),
+        selected,
+    )
+    return {"id": selected, "name": name}
+
+
 class SelectionIn(BaseModel):
     model: str = Field(min_length=1)
 

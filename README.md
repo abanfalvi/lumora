@@ -17,6 +17,15 @@ Models are served through [OpenRouter](https://openrouter.ai/) and traced in
 
 Requires [uv](https://docs.astral.sh/uv/), Docker (for Postgres) and a `.env` file with your API keys.
 
+The project runs its own Postgres server on host port 5433. `.env` needs these, with the same password in both places:
+
+```
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=<password>
+POSTGRES_DB=ai_influencer
+POSTGRES_URI=postgresql://postgres:<password>@127.0.0.1:5433/ai_influencer?sslmode=disable
+```
+
 ```
 uv sync                      # create .venv from uv.lock (includes pytest)
 docker compose up -d         # start Postgres
@@ -36,6 +45,7 @@ the skills page, where you can add, edit or delete each specialist's skills, or 
 # development: two terminals, open http://localhost:5173
 uv run uvicorn src.api.main:app --reload   # API on :8000 (run from the project root)
 cd frontend && npm install && npm run dev  # Vite proxies /api to :8000
+# for OAuth connections in development, add FRONTEND_URL=http://localhost:5173 to .env (see below)
 
 # single server: build the frontend once, then one command serves everything on :8000
 cd frontend && npm run build
@@ -138,13 +148,37 @@ A **manager** coordinates two specialists and does the publishing itself.
   - a **character-consistency check** that compares generated media with the reference character on
     face, skin tone, hair, build and distinguishing marks. Outfit, pose and lighting are allowed to vary.
   - a **caption check** against the personality: voice and tone, factual claims, values
-- The **manager** then publishes through the Buffer MCP server, using the public asset URLs the writer
+- The **manager** then publishes through the influencer's connected scheduling provider (Buffer
+  today — see [Publishing connections](#publishing-connections)), using the public asset URLs the writer
   recorded. It marks the entry `POSTED` only after it has been produced *and* published, then calls the auditor.
 
 The manager does only what the instruction asks. A status question is answered from the calendar. A
 planning request goes to the strategist and stops. Only an explicit "produce" instruction starts
 production, publishing and auditing. Only one production request is ever in flight, and any email
 addresses in Buffer account data are redacted before the model sees them.
+
+### Publishing connections
+
+Publishing goes through **connectors** ([src/connectors/](src/connectors/)), not a hardcoded Buffer
+key. A provider implements one contract — transport (`mcp`/`rest`) × auth (`oauth`/`api_key`) — and
+the registry (`src/connectors/registry.py`) is the one place a new provider gets added.
+
+- **Connections are app-level and shared** across influencers (several per provider allowed), stored
+  in the web app's SQLite DB with credentials **encrypted at rest** (Fernet; key in `CONNECTOR_ENC_KEY`
+  in `.env` — generate one with `python -m src.connectors.crypto`).
+- **Each influencer maps to one channel** of one connection (the `channel_mappings` table), picked in
+  the web app's Connectors view. The content manager is built per influencer with that connection's
+  tools, and a guardrail refuses any call that would publish to, edit or delete on another channel.
+  Only influencers without a channel fall back to `BUFFER_API_KEY`; a connection that is still in use
+  can't be deleted, so nobody is moved to that account by accident.
+- **Auth is discovered, not hardcoded**: adding a provider probes its OAuth metadata — a registration
+  endpoint means dynamic client registration (RFC 7591), and the UI offers "Connect with OAuth"
+  (Buffer supports this); otherwise the UI asks for an API key. OAuth tokens refresh automatically.
+- **FRONTEND_URL** (optional, `.env`): where the web app is served. Providers redirect the browser to the
+  backend (port 8000) after OAuth, so with the Vite dev server set `FRONTEND_URL=http://localhost:5173` and the
+  final redirect returns you to it. Leave it unset when the backend serves the built app.
+- The Connectors API lives in [src/api/connectors.py](src/api/connectors.py); credentials are never
+  serialized back to the client.
 
 ### Engagement & Community: insights and replies
 
@@ -189,14 +223,14 @@ get them injected into their prompt, and the writer lists and loads them on dema
   | Audio | voice previews and speech (Gemini TTS voices) |
   | Video | post videos |
 
-  Lip-sync (fal), the safety check (HeyGen) and comment moderation (Mistral) use fixed models. **Refresh list** fetches OpenRouter's
+  Lip-sync (HeyGen Avatar 6 Turbo), the safety check (HeyGen Decision) and comment moderation (Mistral) use fixed models. **Refresh list** fetches OpenRouter's
   models with their input and output prices and offers each group only the ones that can do its job. The list
   and your choices are stored in `checkpoints/`.
 - **Tracing.** Every run is traced in Opik, including the image, video, speech and moderation calls made straight
   through provider SDKs. System prompts are registered as Opik prompt versions, so a trace shows which version ran.
   Setup is in [tracing.py](src/tracing.py).
 - **Usage and cost.** Every model call adds a line to `logs/token_usage.jsonl`: agent, department, thread, model,
-  tokens and cost in USD ([usage.py](src/usage.py)). `cost` is null where the provider reports no price (fal and Mistral calls).
+  tokens and cost in USD ([usage.py](src/usage.py)). `cost` is null where the provider reports no price (Mistral calls).
 
 ## Project layout
 
@@ -205,16 +239,17 @@ src/
 ├── orchestration/       the orchestrator agent, its tools and system prompt
 ├── agents/
 │   ├── persona_identity/     persona_workflow.py + character / personality / backstory specialists
-│   ├── content_production/   manager + content strategist + SM content writer (guardrails, Buffer MCP)
+│   ├── content_production/   manager + content strategist + SM content writer (guardrails, publishing via connectors)
 │   └── engagement_community/ insights/reply agent + Meta webhook receiver
 ├── auditor/             trace extraction and lesson saving
+├── connectors/          publishing providers (Buffer), OAuth, credential crypto, per-influencer resolution
 ├── self_evolution.py    success traces -> skill files
 ├── influencers/<name>/  per influencer: CHARACTER.md, PERSONALITY.md, BACKSTORY.md,
 │                        CALENDAR.json, CONTENT_STRATEGY.md, img/, social_contents/
 ├── memory_store.py      shared Postgres store
 ├── models.py            model groups, the selected model per group, fallbacks
 ├── model_catalog.py     OpenRouter's model lists and prices
-└── api/                 FastAPI backend for the web app (influencer projects, chats, skills, models)
+└── api/                 FastAPI backend for the web app (influencer projects, chats, skills, models, connectors)
 frontend/                React + Vite web app (Lumora)
 ```
 

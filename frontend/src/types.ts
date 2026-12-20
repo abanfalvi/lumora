@@ -47,6 +47,7 @@ export interface PersonaReview {
 
 export type StreamEvent =
   | ChatItem
+  | { type: "history"; items: ChatItem[] }
   | { type: "influencer_linked"; slug: string }
   | { type: "done" };
 
@@ -70,6 +71,12 @@ export interface ModelGroup {
 export interface ModelSettings {
   groups: ModelGroup[];
   fetched_at: string | null;
+}
+
+/** The model the orchestrator currently runs on. */
+export interface OrchestratorModel {
+  id: string;
+  name: string;
 }
 
 export interface SkillAgent {
@@ -97,4 +104,86 @@ export interface Skill extends SkillSummary {
 export interface SkillDraft {
   name: string;
   content: string;
+}
+
+export interface ProviderField {
+  key: string;
+  label: string;
+  secret: boolean;
+}
+
+export interface ProviderOption {
+  name: string;
+  display_name: string;
+  description: string;
+  /** An image URL or a short text mark; empty means a letter avatar. */
+  icon: string;
+  transport: string;
+  connected: boolean;
+  connection_count: number;
+  auth: {
+    kind: "oauth" | "api_key";
+    /** Where to register an app for this provider, when it publishes one. */
+    registration: string | null;
+    fields: ProviderField[];
+  };
+}
+
+/** A provider with its own connections, as the detail endpoint returns it. */
+export interface ProviderDetail extends ProviderOption {
+  connections: ConnectionInfo[];
+}
+
+export interface ToolInfo {
+  name: string;
+  description: string;
+}
+
+/** A saved publishing connection. Credentials are never returned. */
+export interface ConnectionInfo {
+  id: number;
+  provider: string;
+  label: string;
+  auth_type: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChannelInfo {
+  id: string;
+  name: string;
+  service: string;
+}
+
+/** The channel an influencer publishes to, as the backend returns it. */
+export interface ChannelMapping {
+  connection_id: number;
+  channel_id: string;
+  channel_name: string;
+  provider: string;
+  label: string;
+  connection_updated_at: string;
+}
+
+/** One planned post from an influencer's CALENDAR.json. */
+export interface CalendarPost {
+  id: string;
+  /** A plain local date, YYYY-MM-DD. */
+  date: string;
+  influencer_id: number;
+  influencer_name: string;
+  theme: string;
+  content_type: string;
+  platforms: string[];
+  /** PLANNED, POSTED or whatever the calendar says. */
+  status: string;
+  caption: string;
+  asset_links: string[];
+  notes: string;
+}
+
+export interface CalendarResponse {
+  posts: CalendarPost[];
+  /** Calendar files or entries the server skipped, in words. */
+  warnings: string[];
 }

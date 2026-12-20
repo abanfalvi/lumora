@@ -15,6 +15,7 @@ from langchain_core.runnables.config import ensure_config
 from langchain_core.tracers.context import register_configure_hook
 from openrouter import OpenRouter
 
+from .cancellation import raise_if_stopped
 from .tracing import set_span_details, track_call
 
 log = logging.getLogger(__name__)
@@ -150,6 +151,8 @@ def record_response(model: str, response: Any) -> None:
 
 def tracked_call(name: str, model: str, call: Callable[[], Any], prompt: str | None = None) -> Any:
     """Run an SDK call as its own Opik span and record its usage. The response is not captured: it is media."""
+
+    raise_if_stopped()
 
     @track_call(name=name, capture_input=False, capture_output=False)
     def run():

@@ -9,6 +9,7 @@ from langchain.agents.middleware import TodoListMiddleware, ToolCallLimitMiddlew
 
 from .....models import chat_model, fallback_models
 from .....tracing import prompt_link, track, versioned_prompt
+from ....turn_guard import TurnGuard
 from ....send_backs import reset_send_backs
 from .tools import AgentTools
 from .state import ContentCreatorState
@@ -50,6 +51,7 @@ sm_content_writer_agent = create_agent(
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
     middleware=[
+        TurnGuard(),
         prompt_link(SYSTEM_PROMPT_VERSION),
         reset_send_backs,
         open_review,

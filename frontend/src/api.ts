@@ -1,14 +1,22 @@
 import type {
+  CalendarResponse,
+  ChannelInfo,
+  ChannelMapping,
   Chat,
   ChatItem,
+  ConnectionInfo,
   Influencer,
   ModelSettings,
+  OrchestratorModel,
   PersonaReview,
+  ProviderDetail,
+  ProviderOption,
   Skill,
   SkillAgent,
   SkillDraft,
   SkillSummary,
   StreamEvent,
+  ToolInfo,
 } from "./types";
 
 export class ApiError extends Error {
@@ -49,9 +57,11 @@ export const api = {
   getChat: (id: number) => request<Chat>(`/api/chats/${id}`),
   deleteChat: (id: number) => request<void>(`/api/chats/${id}`, { method: "DELETE" }),
   getMessages: (chatId: number) => request<ChatItem[]>(`/api/chats/${chatId}/messages`),
+  stopTurn: (chatId: number) => request<void>(`/api/chats/${chatId}/stop`, { method: "POST" }),
   getReview: (chatId: number) => request<{ review: PersonaReview | null }>(`/api/chats/${chatId}/review`),
 
   getModels: () => request<ModelSettings>("/api/models"),
+  getOrchestratorModel: () => request<OrchestratorModel>("/api/models/orchestrator"),
   refreshModels: () => request<ModelSettings>("/api/models/refresh", { method: "POST" }),
   selectModel: (group: string, model: string) =>
     request<ModelSettings>(`/api/models/${group}`, { method: "PUT", body: JSON.stringify({ model }) }),
@@ -67,28 +77,70 @@ export const api = {
     request<void>(`/api/skills/${agent}/${id}`, { method: "DELETE" }),
   draftSkill: (agent: string, requestText: string) =>
     request<SkillDraft>("/api/skills/draft", json({ agent, request: requestText })),
+
+  listProviders: () => request<ProviderOption[]>("/api/connectors/providers"),
+  getProvider: (name: string) => request<ProviderDetail>(`/api/connectors/providers/${name}`),
+  listProviderTools: (name: string) => request<ToolInfo[]>(`/api/connectors/providers/${name}/tools`),
+  listConnections: () => request<ConnectionInfo[]>("/api/connectors/connections"),
+  createConnection: (provider: string, label: string, credentials: Record<string, string>) =>
+    request<ConnectionInfo>("/api/connectors/connections", json({ provider, label, credentials })),
+  testConnection: (provider: string, credentials: Record<string, string>) =>
+    request<{ ok: boolean; error: string | null }>("/api/connectors/connections/test", json({ provider, credentials })),
+  deleteConnection: (id: number) => request<void>(`/api/connectors/connections/${id}`, { method: "DELETE" }),
+  listChannels: (connectionId: number) => request<ChannelInfo[]>(`/api/connectors/connections/${connectionId}/channels`),
+  oauthStart: (provider: string, label: string) =>
+    request<{ url: string }>(`/api/connectors/providers/${provider}/oauth/start?label=${encodeURIComponent(label)}`),
+  getChannelMapping: (influencerId: number) =>
+    request<{ mapping: ChannelMapping | null }>(`/api/connectors/influencers/${influencerId}/channel`),
+  setChannelMapping: (influencerId: number, connectionId: number, channelId: string, channelName: string) =>
+    request<ChannelMapping>(`/api/connectors/influencers/${influencerId}/channel`, {
+      method: "PUT",
+      body: JSON.stringify({ connection_id: connectionId, channel_id: channelId, channel_name: channelName }),
+    }),
+  deleteChannelMapping: (influencerId: number) =>
+    request<void>(`/api/connectors/influencers/${influencerId}/channel`, { method: "DELETE" }),
+
+  getCalendar: () => request<CalendarResponse>("/api/calendar"),
 };
 
 /**
- * Send a message and yield the orchestrator's server-sent events as they arrive.
- * Aborting `signal` closes the connection, which cancels the turn on the server.
+ * A chat turn runs on the server whether or not anyone is reading it. Both calls
+ * below yield its server-sent events, and aborting `signal` only stops reading.
  */
-export async function* streamMessage(
+export async function sendMessage(
   chatId: number,
   content: string,
   signal: AbortSignal,
-): AsyncGenerator<StreamEvent> {
+): Promise<AsyncGenerator<StreamEvent>> {
+  // The request itself is not given the signal: aborting it could keep the message from arriving.
   const response = await fetch(`/api/chats/${chatId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content }),
-    signal,
   });
-  if (!response.ok || !response.body) {
-    throw new ApiError(response.status, `Sending failed (${response.status})`);
-  }
+  if (response.status === 409) throw new ApiError(409, "This chat is still working on your previous message.");
+  if (!response.ok) throw new ApiError(response.status, `Sending failed (${response.status})`);
+  return readEvents(response, signal);
+}
 
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+/**
+ * Rejoin the turn running in a chat: a `history` event with the transcript, then
+ * the turn's events from its start. Null when nothing is running.
+ */
+export async function rejoinTurn(chatId: number, signal: AbortSignal): Promise<AsyncGenerator<StreamEvent> | null> {
+  const response = await fetch(`/api/chats/${chatId}/stream`, { signal });
+  if (response.status === 204) return null;
+  if (!response.ok) throw new ApiError(response.status, `Couldn't rejoin the running turn (${response.status})`);
+  return readEvents(response, signal);
+}
+
+async function* readEvents(response: Response, signal: AbortSignal): AsyncGenerator<StreamEvent> {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  // Closes the connection, and ends a read that is waiting.
+  const close = () => void reader.cancel().catch(() => {});
+  if (signal.aborted) close();
+  else signal.addEventListener("abort", close, { once: true });
+
   let buffer = "";
   while (true) {
     const { value, done } = await reader.read();

@@ -5,13 +5,17 @@ export type Route =
   | { view: "home" }
   | { view: "chat"; id: number }
   | { view: "skills" }
-  | { view: "models" };
+  | { view: "models" }
+  | { view: "calendar" }
+  | { view: "connectors" }
+  | { view: "connector"; name: string };
 
 export function parseRoute(hash: string): Route {
   const [, view, id] = hash.replace(/^#/, "").split("/");
   const numericId = Number(id);
   if (view === "chat" && Number.isInteger(numericId)) return { view, id: numericId };
-  if (view === "skills" || view === "models") return { view };
+  if (view === "connectors") return id ? { view: "connector", name: id } : { view: "connectors" };
+  if (view === "skills" || view === "models" || view === "calendar") return { view };
   return { view: "home" };
 }
 
@@ -23,6 +27,12 @@ export function href(route: Route): string {
       return "#/skills";
     case "models":
       return "#/models";
+    case "calendar":
+      return "#/calendar";
+    case "connectors":
+      return "#/connectors";
+    case "connector":
+      return `#/connectors/${route.name}`;
     default:
       return `#/${route.view}/${route.id}`;
   }

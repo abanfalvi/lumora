@@ -1,3 +1,4 @@
+import json
 import re
 import sqlite3
 import uuid
@@ -38,6 +39,40 @@ def init_db() -> None:
                 thread_id TEXT NOT NULL UNIQUE,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            );
+            -- What each turn showed while it ran, including what the orchestrator's
+            -- checkpoints don't hold: progress steps and errors.
+            CREATE TABLE IF NOT EXISTS turns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                text TEXT NOT NULL,
+                earlier INTEGER,  -- checkpointed messages before this turn; NULL if they were never read
+                finished INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS turn_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                turn_id INTEGER NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+                event TEXT NOT NULL
+            );
+            -- App-level publishing connections, shared across influencers.
+            -- Several connections per provider are allowed (Model B).
+            CREATE TABLE IF NOT EXISTS connections (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider TEXT NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                auth_type TEXT NOT NULL,
+                credentials TEXT NOT NULL,  -- encrypted JSON, see src/connectors/crypto.py
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            -- Which channel of which connection each influencer publishes through.
+            CREATE TABLE IF NOT EXISTS channel_mappings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                influencer_id INTEGER NOT NULL UNIQUE REFERENCES influencers(id) ON DELETE CASCADE,
+                connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+                channel_id TEXT NOT NULL,
+                channel_name TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
             );
             """
         )
@@ -173,3 +208,167 @@ def touch_chat(chat_id: int, title: str | None = None) -> None:
 def delete_chat(chat_id: int) -> None:
     with connect() as conn:
         conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+
+
+# ---------- turn log ----------
+
+def start_turn(chat_id: int, text: str) -> int:
+    with connect() as conn:
+        return conn.execute("INSERT INTO turns (chat_id, text) VALUES (?, ?)", (chat_id, text)).lastrowid
+
+
+def set_turn_start(turn_id: int, earlier: int) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE turns SET earlier = ? WHERE id = ?", (earlier, turn_id))
+
+
+def record_turn_event(turn_id: int, event: dict) -> None:
+    """Keep the events that are rows of the transcript; `done` marks the turn finished."""
+    with connect() as conn:
+        if event["type"] == "done":
+            conn.execute("UPDATE turns SET finished = 1 WHERE id = ?", (turn_id,))
+        elif event["type"] in ("tool_call", "step", "message", "error"):
+            conn.execute(
+                "INSERT INTO turn_events (turn_id, event) VALUES (?, ?)", (turn_id, json.dumps(event, default=str))
+            )
+
+
+def list_turns(chat_id: int) -> list[dict]:
+    """The chat's logged turns, oldest first, each with its events."""
+    with connect() as conn:
+        turns = [dict(row) for row in conn.execute("SELECT * FROM turns WHERE chat_id = ? ORDER BY id", (chat_id,))]
+        for turn in turns:
+            rows = conn.execute("SELECT event FROM turn_events WHERE turn_id = ? ORDER BY id", (turn["id"],))
+            turn["events"] = [json.loads(row["event"]) for row in rows]
+    return turns
+
+
+def close_unfinished_turns(message: str) -> None:
+    """For startup: a turn still unfinished then was cut off with the previous server."""
+    with connect() as conn:
+        event = json.dumps({"type": "error", "message": message})
+        conn.execute("INSERT INTO turn_events (turn_id, event) SELECT id, ? FROM turns WHERE finished = 0", (event,))
+        conn.execute("UPDATE turns SET finished = 1 WHERE finished = 0")
+
+
+# ---------- connections ----------
+# Credentials are encrypted at rest; the crypto import is lazy so importing
+# this module stays light (src.connectors pulls in the MCP client stack).
+
+def _connection_dict(row: sqlite3.Row) -> dict:
+    return {key: row[key] for key in ("id", "provider", "label", "auth_type", "created_at", "updated_at")}
+
+
+def create_connection(provider: str, label: str, auth_type: str, credentials: dict) -> dict:
+    from ..connectors.crypto import encrypt_credentials
+
+    now = _now()
+    with connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO connections (provider, label, auth_type, credentials, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (provider, label, auth_type, encrypt_credentials(credentials), now, now),
+        )
+        connection_id = cur.lastrowid
+    return get_connection(connection_id)
+
+
+def get_connection(connection_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM connections WHERE id = ?", (connection_id,)).fetchone()
+    return _connection_dict(row) if row else None
+
+
+def list_connections() -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM connections ORDER BY created_at DESC").fetchall()
+    return [_connection_dict(r) for r in rows]
+
+
+def get_connection_credentials(connection_id: int) -> dict | None:
+    """The decrypted credentials, for server-side use only — never serialized to the API."""
+    from ..connectors.crypto import decrypt_credentials
+
+    with connect() as conn:
+        row = conn.execute("SELECT credentials FROM connections WHERE id = ?", (connection_id,)).fetchone()
+    return decrypt_credentials(row["credentials"]) if row else None
+
+
+def update_connection_credentials(connection_id: int, credentials: dict) -> None:
+    """Persist rotated credentials (e.g. a refreshed OAuth token)."""
+    from ..connectors.crypto import encrypt_credentials
+
+    with connect() as conn:
+        conn.execute(
+            "UPDATE connections SET credentials = ?, updated_at = ? WHERE id = ?",
+            (encrypt_credentials(credentials), _now(), connection_id),
+        )
+
+
+def connection_users(connection_id: int) -> list[str]:
+    """The names of the influencers that publish through this connection."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT i.name FROM channel_mappings m JOIN influencers i ON i.id = m.influencer_id"
+            " WHERE m.connection_id = ? ORDER BY i.name",
+            (connection_id,),
+        ).fetchall()
+    return [row["name"] for row in rows]
+
+
+def delete_connection(connection_id: int) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM connections WHERE id = ?", (connection_id,))
+
+
+def get_influencer_by_slug(slug: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM influencers WHERE slug = ?", (slug,)).fetchone()
+    return _influencer_dict(row) if row else None
+
+
+# ---------- channel mappings ----------
+
+def set_channel_mapping(influencer_id: int, connection_id: int, channel_id: str, channel_name: str) -> dict:
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO channel_mappings (influencer_id, connection_id, channel_id, channel_name, created_at)"
+            " VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT (influencer_id) DO UPDATE SET"
+            " connection_id = excluded.connection_id, channel_id = excluded.channel_id,"
+            " channel_name = excluded.channel_name",
+            (influencer_id, connection_id, channel_id, channel_name, _now()),
+        )
+    return get_channel_mapping(influencer_id)
+
+
+def get_channel_mapping(influencer_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT m.connection_id, m.channel_id, m.channel_name, c.provider, c.label,"
+            " c.updated_at AS connection_updated_at"
+            " FROM channel_mappings m JOIN connections c ON c.id = m.connection_id"
+            " WHERE m.influencer_id = ?",
+            (influencer_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def delete_channel_mapping(influencer_id: int) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM channel_mappings WHERE influencer_id = ?", (influencer_id,))
+
+
+def resolve_influencer_connection(slug: str) -> dict | None:
+    """The connection and channel an influencer publishes through, with
+    decrypted credentials — or None when the influencer isn't mapped."""
+    influencer = get_influencer_by_slug(slug)
+    if influencer is None:
+        return None
+    mapping = get_channel_mapping(influencer["id"])
+    if mapping is None:
+        return None
+    credentials = get_connection_credentials(mapping["connection_id"])
+    if credentials is None:
+        return None
+    return {**mapping, "credentials": credentials, "influencer_id": influencer["id"]}

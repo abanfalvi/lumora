@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { PanelLeft } from "lucide-react";
 import { api } from "./api";
 import { navigate, useRoute } from "./route";
 import type { Chat, Influencer } from "./types";
 import { ChatView } from "./components/ChatView";
+import { ConnectorDetailView } from "./components/ConnectorDetailView";
+import { ConnectorsView } from "./components/ConnectorsView";
 import { ModelsView } from "./components/ModelsView";
 import { NewChatHome } from "./components/NewChatHome";
 import { NewInfluencerModal } from "./components/NewInfluencerModal";
 import { Sidebar } from "./components/Sidebar";
 import { SkillsView } from "./components/SkillsView";
+
+// FullCalendar is the heaviest dependency and only this page needs it, so it loads on first visit.
+const CalendarView = lazy(() => import("./components/CalendarView").then((m) => ({ default: m.CalendarView })));
 
 /** The first message of a chat started from the front page, handed to its ChatView. */
 interface PendingMessage {
@@ -151,6 +156,16 @@ export default function App() {
         return <SkillsView />;
       case "models":
         return <ModelsView />;
+      case "calendar":
+        return (
+          <Suspense fallback={null}>
+            <CalendarView />
+          </Suspense>
+        );
+      case "connectors":
+        return <ConnectorsView />;
+      case "connector":
+        return <ConnectorDetailView key={route.name} name={route.name} />;
       case "chat":
         return chat && chatInfluencer && chat.id === route.id ? (
           <ChatView

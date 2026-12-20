@@ -11,10 +11,12 @@ interface ComposerProps {
   canSend?: boolean;
   /** Controls shown next to the send button, such as the influencer picker. */
   accessory?: ReactNode;
+  /** The orchestrator's current model, shown as a subtle line inside the box. */
+  modelName?: string;
 }
 
 /** The message box: Enter sends, Shift+Enter adds a line, and it grows with its text. */
-export function Composer({ placeholder, onSend, busy = false, onStop, canSend = true, accessory }: ComposerProps) {
+export function Composer({ placeholder, onSend, busy = false, onStop, canSend = true, accessory, modelName }: ComposerProps) {
   const [text, setText] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -45,24 +47,31 @@ export function Composer({ placeholder, onSend, busy = false, onStop, canSend = 
 
   return (
     <div className="composer">
-      <textarea
-        ref={textareaRef}
-        rows={1}
-        value={text}
-        placeholder={placeholder}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={onKeyDown}
-        aria-label="Message"
-      />
-      {accessory}
-      {busy ? (
-        <button className="send-button stop" onClick={onStop} disabled={!onStop} aria-label="Stop">
-          <Square size={14} fill="currentColor" />
-        </button>
-      ) : (
-        <button className="send-button" onClick={submit} disabled={!text.trim() || !canSend} aria-label="Send">
-          <ArrowUp size={18} />
-        </button>
+      <div className="composer-row">
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={text}
+          placeholder={placeholder}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={onKeyDown}
+          aria-label="Message"
+        />
+        {accessory}
+        {busy ? (
+          <button className="send-button stop" onClick={onStop} disabled={!onStop} aria-label="Stop">
+            <Square size={14} fill="currentColor" />
+          </button>
+        ) : (
+          <button className="send-button" onClick={submit} disabled={!text.trim() || !canSend} aria-label="Send">
+            <ArrowUp size={18} />
+          </button>
+        )}
+      </div>
+      {modelName && (
+        <div className="composer-model" title="The model the orchestrator currently uses">
+          {modelName}
+        </div>
       )}
     </div>
   );

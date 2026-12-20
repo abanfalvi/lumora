@@ -9,6 +9,7 @@ from langchain.agents.middleware import ModelFallbackMiddleware
 
 from ..models import chat_model, fallback_models
 from ..tracing import prompt_link, track, versioned_prompt
+from ..agents.turn_guard import TurnGuard
 from .tools import AgentTools
 from .state import OrchestratorState
 from .utils import get_checkpointer
@@ -40,7 +41,7 @@ async def build_orchestrator():
         model=orchestrator_model,
         tools=all_tools,
         system_prompt=SYSTEM_PROMPT,
-        middleware=[prompt_link(SYSTEM_PROMPT_VERSION), model_fallback],
+        middleware=[TurnGuard(), prompt_link(SYSTEM_PROMPT_VERSION), model_fallback],
         name="orchestrator",
         state_schema=OrchestratorState,
         checkpointer=checkpointer,

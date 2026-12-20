@@ -11,6 +11,7 @@ from langchain.agents.middleware.types import ModelRequest, ModelResponse
 
 from ...models import chat_model, fallback_models
 from ...tracing import prompt_link, track, versioned_prompt
+from ..turn_guard import TurnGuard
 from .tools import AgentTools
 from .state import EngagementState
 from .guardrails import moderate_reply
@@ -90,6 +91,7 @@ response_engagement_agent = create_agent(
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
     middleware=[
+        TurnGuard(),
         prompt_link(SYSTEM_PROMPT_VERSION),
         moderate_reply,
         ToolCallLimitMiddleware(tool_name="reply_to_comment", run_limit=5),

@@ -11,6 +11,7 @@ from langchain.agents.middleware.types import ModelRequest, ModelResponse
 
 from .....models import chat_model, fallback_models
 from .....tracing import prompt_link, track, versioned_prompt
+from ....turn_guard import TurnGuard
 from .tools import AgentTools
 from .state import ContentPlanningState
 from ...utils import checkpointer
@@ -82,7 +83,7 @@ content_strategist_agent = create_agent(
     model=content_strategist_model,
     tools=all_tools,
     system_prompt=SYSTEM_PROMPT,
-    middleware=[prompt_link(SYSTEM_PROMPT_VERSION), model_fallback],
+    middleware=[TurnGuard(), prompt_link(SYSTEM_PROMPT_VERSION), model_fallback],
     name="content_strategist_agent",
     state_schema=ContentPlanningState,
     checkpointer=checkpointer,

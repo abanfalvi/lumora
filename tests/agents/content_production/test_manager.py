@@ -4,7 +4,8 @@ and routing config — no LLM call involved, so these should be fast and
 import json
 from pathlib import Path
 
-from src.agents.content_production.manager import ManagerTools, STEP_CONFIG
+from src.agents.content_production.manager import ManagerTools
+from src.agents.content_production.manager.agent import build_step_config
 
 
 class _FakeRuntime:
@@ -65,4 +66,4 @@ def test_mark_posted_is_wired_into_the_content_creation_step():
     """Regression guard: the manager's system prompt tells it to call
     mark_posted right after the writer agent finishes, which only works if
     the tool is actually reachable in that step's tool set."""
-    assert ManagerTools.mark_posted in STEP_CONFIG["content_creation"]["tools"]
+    assert ManagerTools.mark_posted in build_step_config([])["content_creation"]["tools"]

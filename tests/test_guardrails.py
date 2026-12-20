@@ -10,7 +10,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.agents.content_production.blocked import set_block
-from src.agents.content_production.manager.guardrails import refuse_blocked_posts
+from src.agents.content_production.manager.guardrails import make_refuse_blocked_posts
 from src.agents.content_production.manager.tools import ManagerTools
 from src.agents.content_production.specialists.sm_writer_agent import guardrails
 from src.agents.content_production.specialists.sm_writer_agent.state import ContentCreatorState
@@ -69,7 +69,7 @@ def publish(args):
 
     request = SimpleNamespace(tool_call={"name": "create_post", "args": args, "id": "1"},
                               state={"influencer_name": "ada"})
-    return asyncio.run(refuse_blocked_posts.awrap_tool_call(request, buffer))
+    return asyncio.run(make_refuse_blocked_posts().awrap_tool_call(request, buffer))
 
 
 CALENDAR = Path("src/influencers/ada/CALENDAR.json")
