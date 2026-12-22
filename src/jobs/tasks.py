@@ -3,12 +3,12 @@
 import asyncio
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from huey import crontab
 from langchain_core.messages import AIMessage, HumanMessage
 
-from . import audits, loop, store
+from . import audits, loop, schedule, store
 from .queue import huey
 
 logger = logging.getLogger(__name__)
@@ -24,6 +24,7 @@ ROUTINE_INTERRUPTED_MESSAGE = (
     "A scheduled routine was interrupted because the worker restarted. "
     "Check what was done; it runs again at its next scheduled time."
 )
+ROUTINE_FAILED_MESSAGE = "This scheduled run failed. The task runs again at its next scheduled time."
 
 
 def _content_to_text(content) -> str:
@@ -341,8 +342,9 @@ def _run_routine_turn_job(job_id: int) -> None:
     job = store.get_job(job_id)
     if job is None or job["status"] != "queued":
         return
-    # Deleted after this run was queued, directly or with its chat.
+    # Deleted after this run was queued, directly or with its influencer.
     if store.get_routine(job["payload"]["routine_id"]) is None:
+        _drop_unused_chat(job["callback_thread"])
         store.finish_job(job_id, "done", result="skipped: the routine was deleted")
         return
     holder = f"worker-routine-{job_id}"
@@ -353,7 +355,11 @@ def _run_routine_turn_job(job_id: int) -> None:
     store.set_job_running(job_id)
     try:
         influencer = _chat_influencer(job["callback_thread"])
-        if influencer is None or not influencer["slug"]:
+        if influencer is None:
+            store.finish_job(job_id, "done", result="skipped: the run's chat was deleted")
+            store.mark_delivered(job_id)
+            return
+        if not influencer["slug"]:
             # Without a name the tools would act for no one, on the default channel.
             loop.run(_post_routine_notice(job, ROUTINE_NO_PERSONA_MESSAGE))
             store.finish_job(job_id, "done", result="skipped: no influencer persona")
@@ -370,6 +376,11 @@ def _run_routine_turn_job(job_id: int) -> None:
     except Exception as error:
         logger.exception("Routine turn job %s failed", job_id)
         store.finish_job(job_id, "failed", error=repr(error))
+        if not isinstance(error, RunNotRepeatable):  # that one is already noted in the chat
+            try:
+                loop.run(_post_routine_notice(job, ROUTINE_FAILED_MESSAGE))  # or the run's chat stays blank
+            except Exception:
+                logger.exception("Could not report the failure of job %s in its chat", job_id)
     finally:
         store.release_lease(job["callback_thread"], holder)
 
@@ -377,6 +388,33 @@ def _run_routine_turn_job(job_id: int) -> None:
 @huey.task()
 def run_routine_turn(job_id: int) -> None:
     _run_routine_turn_job(job_id)
+
+
+def _drop_unused_chat(thread_id: str) -> None:
+    """Remove the chat of a run that never started, unless something was said in it."""
+    from ..api import db
+
+    chat = db.get_chat_by_thread(thread_id)
+    if chat is not None and not db.list_turns(chat["id"]):
+        store.delete_chat_audit(chat["id"])
+        db.delete_chat(chat["id"])
+
+
+def fire_routine(routine: dict) -> int:
+    """Queue one run of the routine, in a new chat so it starts with a fresh context. Returns the job id."""
+    from ..api import db
+
+    title = db.chat_title(routine["instruction"])
+    chat = db.create_chat(routine["influencer_id"], title=title, routine_id=routine["id"])
+    store.register_audit(chat["thread_id"], chat["id"])
+    payload = {
+        "routine_id": routine["id"],
+        "chat_id": chat["id"],
+        "instruction": routine["instruction"],
+    }
+    job_id = store.create_job("routine_turn", payload, callback_thread=chat["thread_id"])
+    run_routine_turn.schedule(args=(job_id,), delay=1)
+    return job_id
 
 
 def _reconcile_routines_impl(now: datetime | None = None) -> list[int]:
@@ -389,17 +427,8 @@ def _reconcile_routines_impl(now: datetime | None = None) -> list[int]:
     now = now or datetime.now(timezone.utc)
     job_ids = []
     for routine in store.due_routines(now.isoformat()):
-        store.advance_routine(
-            routine["id"], (now + timedelta(minutes=routine["interval_minutes"])).isoformat()
-        )
-        payload = {
-            "routine_id": routine["id"],
-            "chat_id": routine["chat_id"],
-            "instruction": routine["instruction"],
-        }
-        job_id = store.create_job("routine_turn", payload, callback_thread=routine["thread_id"])
-        run_routine_turn.schedule(args=(job_id,), delay=1)
-        job_ids.append(job_id)
+        store.advance_routine(routine["id"], schedule.next_run(routine, now))
+        job_ids.append(fire_routine(routine))
     return job_ids
 
 

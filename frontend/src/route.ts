@@ -7,6 +7,7 @@ export type Route =
   | { view: "skills" }
   | { view: "models" }
   | { view: "calendar" }
+  | { view: "scheduled" }
   | { view: "connectors" }
   | { view: "connector"; name: string };
 
@@ -15,7 +16,7 @@ export function parseRoute(hash: string): Route {
   const numericId = Number(id);
   if (view === "chat" && Number.isInteger(numericId)) return { view, id: numericId };
   if (view === "connectors") return id ? { view: "connector", name: id } : { view: "connectors" };
-  if (view === "skills" || view === "models" || view === "calendar") return { view };
+  if (view === "skills" || view === "models" || view === "calendar" || view === "scheduled") return { view };
   return { view: "home" };
 }
 
@@ -29,6 +30,8 @@ export function href(route: Route): string {
       return "#/models";
     case "calendar":
       return "#/calendar";
+    case "scheduled":
+      return "#/scheduled";
     case "connectors":
       return "#/connectors";
     case "connector":

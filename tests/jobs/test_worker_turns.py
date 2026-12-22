@@ -17,6 +17,9 @@ from src.orchestration.state import OrchestratorState
 from tests.fakes import calls, scripted
 
 
+DAILY = {"frequency": "daily", "time": "09:00", "day": None, "timezone": "UTC"}
+
+
 @pytest.fixture
 def app_state(tmp_path, monkeypatch):
     """A web app database with one chat, and a checkpoint database, in tmp_path."""
@@ -90,7 +93,7 @@ def test_delivered_reply_shows_after_earlier_chat_turns(app_state, monkeypatch):
 
 def test_routine_reply_shows_in_the_chat(app_state, monkeypatch):
     use_orchestrator(monkeypatch, "posted today's photo")
-    routine_id = store.create_routine(app_state["id"], app_state["thread_id"], "post", 60, "2999-01-01T00:00:00+00:00")
+    routine_id = store.create_routine(app_state["influencer_id"], "post", DAILY, "2999-01-01T00:00:00+00:00")
     job_id = store.create_job(
         "routine_turn",
         {"routine_id": routine_id, "chat_id": app_state["id"], "instruction": "post"},
@@ -215,13 +218,32 @@ def test_replaying_a_logged_run_does_not_show_it_twice(app_state, monkeypatch):
 
 
 def routine_job(chat_row: dict) -> int:
-    routine_id = store.create_routine(chat_row["id"], chat_row["thread_id"], "post", 60, "2999-01-01T00:00:00+00:00")
+    routine_id = store.create_routine(chat_row["influencer_id"], "post", DAILY, "2999-01-01T00:00:00+00:00")
     payload = {"routine_id": routine_id, "chat_id": chat_row["id"], "instruction": "post"}
     return store.create_job("routine_turn", payload, chat_row["thread_id"])
 
 
+@pytest.mark.parametrize(
+    "written, voice",
+    [
+        ("- **Selected voice:** Leda", "Leda"),
+        ("- Selected voice: kore (warm and unhurried)", "Kore"),
+        ("- Selected voice: {one of VOICE_NAMES}", None),
+        ("- Selected voice: a warm one", None),
+    ],
+)
+def test_the_voice_is_read_from_the_persona_file(app_state, written, voice):
+    (db.INFLUENCERS_DIR / "zoe").mkdir(parents=True)
+    (db.INFLUENCERS_DIR / "zoe" / "PERSONALITY.md").write_text(f"## 6. Voice Profile\n{written}\n", encoding="utf-8")
+
+    assert db.persona_voice("zoe") == voice
+
+
 def test_a_routine_on_a_chat_without_messages_knows_the_influencer(app_state, monkeypatch):
     use_orchestrator(monkeypatch, "posted")
+    # The persona was made in another chat, so only her files say which voice is hers.
+    (db.INFLUENCERS_DIR / "zoe").mkdir(parents=True)
+    (db.INFLUENCERS_DIR / "zoe" / "PERSONALITY.md").write_text("- **Selected voice:** Leda\n", encoding="utf-8")
 
     tasks._run_routine_turn_job(routine_job(app_state))
 
@@ -230,9 +252,20 @@ def test_a_routine_on_a_chat_without_messages_knows_the_influencer(app_state, mo
         return (await agent.aget_state({"configurable": {"thread_id": app_state["thread_id"]}})).values
 
     values = loop.run(read())
-    assert values["influencer_name"] == "zoe"
+    assert (values["influencer_name"], values["voice_name"]) == ("zoe", "Leda")
     assert values["messages"][0].content.startswith("[Active influencer: zoe]\n\n[Scheduled routine #")
     assert shown(app_state) == [("assistant", "posted")]
+
+
+def test_a_failed_routine_run_says_so_in_its_chat(app_state, monkeypatch):
+    use_agent(monkeypatch, [RuntimeError("model down")])
+    job_id = routine_job(app_state)
+
+    tasks._run_routine_turn_job(job_id)
+
+    assert store.get_job(job_id)["status"] == "failed"
+    items = chat._chat_transcript([], db.list_turns(app_state["id"]))
+    assert items == [{"type": "error", "message": tasks.ROUTINE_FAILED_MESSAGE}]
 
 
 def test_a_routine_without_a_persona_is_skipped(app_state, monkeypatch):

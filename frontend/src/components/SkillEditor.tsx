@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Sparkles, Trash2 } from "lucide-react";
 import { api } from "../api";
 import type { SkillAgent, SkillSummary } from "../types";
+import { Dropdown } from "./Dropdown";
 import { Modal } from "./Modal";
 
 export type SkillEditorMode =
@@ -121,14 +122,15 @@ export function SkillEditor({ mode, agents, onClose, onSaved }: Props) {
       <div className="form">
         <label>
           Agent
-          <select value={agent} onChange={(e) => setAgent(e.target.value)} disabled={mode.kind === "edit"}>
-            {agents.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label} · {a.department_label}
-                {a.loads_skills ? "" : " (doesn't load skills yet)"}
-              </option>
-            ))}
-          </select>
+          <Dropdown
+            value={agent}
+            onChange={setAgent}
+            disabled={mode.kind === "edit"}
+            options={agents.map((a) => ({
+              value: a.id,
+              label: `${a.label} · ${a.department_label}${a.loads_skills ? "" : " (doesn't load skills yet)"}`,
+            }))}
+          />
         </label>
 
         {mode.kind === "agent" && (

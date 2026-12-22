@@ -9,6 +9,7 @@ import { ConnectorsView } from "./components/ConnectorsView";
 import { ModelsView } from "./components/ModelsView";
 import { NewChatHome } from "./components/NewChatHome";
 import { NewInfluencerModal } from "./components/NewInfluencerModal";
+import { ScheduledView } from "./components/ScheduledView";
 import { Sidebar } from "./components/Sidebar";
 import { SkillsView } from "./components/SkillsView";
 
@@ -96,6 +97,19 @@ export default function App() {
     if (selectedId !== null) localStorage.setItem(SELECTED_INFLUENCER_KEY, String(selectedId));
   }, [selectedId]);
 
+  // The worker adds a chat for every scheduled run, unprompted, so the open lists are re-read.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      expandedIds.forEach((id) => {
+        api.listChats(id).then(
+          (chats) => setChatsByInfluencer((previous) => ({ ...previous, [id]: chats })),
+          () => {}, // the list on screen stays; the next tick tries again
+        );
+      });
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [expandedIds]);
+
   // The chat the route points at. Opening one expands its influencer in the sidebar.
   const chatId = route.view === "chat" ? route.id : null;
   useEffect(() => {
@@ -143,7 +157,7 @@ export default function App() {
 
   const deleteInfluencer = async (target: Influencer) => {
     const files = target.slug ? ` The persona files in src/influencers/${target.slug} are kept.` : "";
-    if (!window.confirm(`Remove ${target.name} and its chats from Lumora?${files}`)) return;
+    if (!window.confirm(`Remove ${target.name}, its chats and its scheduled tasks from Lumora?${files}`)) return;
     await api.deleteInfluencer(target.id);
     setExpanded(target.id, false);
     await refreshInfluencers();
@@ -161,6 +175,13 @@ export default function App() {
           <Suspense fallback={null}>
             <CalendarView />
           </Suspense>
+        );
+      case "scheduled":
+        return (
+          <ScheduledView
+            influencers={influencers}
+            onChatsChanged={(influencerId) => void loadChats(influencerId)}
+          />
         );
       case "connectors":
         return <ConnectorsView />;

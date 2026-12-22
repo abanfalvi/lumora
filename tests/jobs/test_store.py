@@ -6,6 +6,9 @@ import time
 from src.jobs import store
 
 
+DAILY = {"frequency": "daily", "time": "09:00", "day": None, "timezone": "UTC"}
+
+
 def test_job_lifecycle():
     job_id = store.create_job("video_creator", {"goal": "g"}, "orchestrator::web::abc")
     job = store.get_job(job_id)
@@ -77,24 +80,27 @@ def test_routines():
     past = (now - timedelta(minutes=1)).isoformat()
     future = (now + timedelta(hours=1)).isoformat()
 
-    due_id = store.create_routine(1, "orchestrator::web::abc", "produce today's post", 60, past)
-    store.create_routine(1, "orchestrator::web::abc", "not yet", 60, future)
-    other_chat_id = store.create_routine(2, "orchestrator::web::def", "other chat", 60, past)
+    due_id = store.create_routine(1, "produce today's post", DAILY, past)
+    store.create_routine(1, "not yet", DAILY, future)
+    other_id = store.create_routine(2, "other influencer", DAILY, past)
 
     due = store.due_routines(now.isoformat())
-    assert [r["id"] for r in due] == [due_id, other_chat_id]
+    assert [r["id"] for r in due] == [due_id, other_id]
     assert all(r["next_run_at"] <= now.isoformat() for r in due)
 
     store.advance_routine(due_id, future)
-    assert [r["id"] for r in store.due_routines(now.isoformat())] == [other_chat_id]
+    assert [r["id"] for r in store.due_routines(now.isoformat())] == [other_id]
 
-    routines = store.list_routines(1)
-    assert len(routines) == 2
+    routines = store.list_routines()
+    assert len(routines) == 3
     assert store.get_routine(due_id)["instruction"] == "produce today's post"
 
     assert store.delete_routine(due_id) is True
     assert store.delete_routine(due_id) is False
-    assert len(store.list_routines(1)) == 1
+    assert len(store.list_routines()) == 2
+
+    store.delete_influencer_routines(1)
+    assert [r["id"] for r in store.list_routines()] == [other_id]
 
 
 def test_simultaneous_acquires_give_exactly_one_winner():

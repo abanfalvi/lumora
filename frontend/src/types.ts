@@ -17,6 +17,8 @@ export interface Chat {
   thread_id: string;
   created_at: string;
   updated_at: string;
+  /** The scheduled task this chat is a run of; null for an ordinary chat. */
+  routine_id: number | null;
 }
 
 /** One row of a chat transcript, as history returns it and as the stream emits it. */
@@ -181,6 +183,23 @@ export interface CalendarPost {
   asset_links: string[];
   notes: string;
 }
+
+export type Schedule =
+  | { frequency: "daily"; time: string; day: null }
+  /** `day` is the weekday, Monday being 0. */
+  | { frequency: "weekly"; time: string; day: number }
+  /** `day` is the day of the month; a month without it runs on its last day. */
+  | { frequency: "monthly"; time: string; day: number };
+
+/** A scheduled task. */
+export type Routine = Schedule & {
+  id: number;
+  influencer_id: number;
+  instruction: string;
+  timezone: string;
+  next_run_at: string;
+  active: 0 | 1;
+};
 
 export interface CalendarResponse {
   posts: CalendarPost[];

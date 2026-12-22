@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CalendarDays, ChevronDown, ChevronRight, Cpu, FlaskConical, PanelLeft, Plug, Plus, Search, Sparkles, SquarePen, X } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronRight, Clock, Cpu, FlaskConical, PanelLeft, Plug, Plus, Search, Sparkles, SquarePen, X } from "lucide-react";
 import { href, type Route } from "../route";
 import type { Chat, Influencer } from "../types";
 import { InfluencerList } from "./InfluencerList";
@@ -109,6 +109,9 @@ export function Sidebar({
         </a>
         <a className={`nav-item ${route.view === "calendar" ? "active" : ""}`} href={href({ view: "calendar" })}>
           <CalendarDays size={18} /> Calendar
+        </a>
+        <a className={`nav-item ${route.view === "scheduled" ? "active" : ""}`} href={href({ view: "scheduled" })}>
+          <Clock size={18} /> Scheduled
         </a>
       </nav>
 

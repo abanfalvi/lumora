@@ -65,10 +65,11 @@ in `checkpoints/queue.db`). Long work runs there instead of inside a chat turn:
   subagent run becomes a background job. The tool returns immediately with a job number; when the job
   finishes, the result is delivered to the orchestrator, who relays it or hands it back to Content
   Production. Job state lives in `checkpoints/jobs.db` and is visible at `GET /api/jobs`.
-- **Scheduled routines** — `POST /api/chats/{id}/routines` with `{ "instruction": ..., "interval_minutes": ... }`
-  fires that instruction into the chat's orchestrator on a schedule. A reconciler in the worker sweeps
-  every minute, so fires missed while the worker was down are caught when it comes back.
-  `GET /api/chats/{id}/routines` lists them, `DELETE /api/routines/{id}` removes one.
+- **Scheduled tasks** — the **Scheduled** tab creates instructions that run daily, weekly or monthly in your
+  browser's time zone. You can also ask the orchestrator in a chat to schedule, change, pause or delete them. Every run gets a new chat under the task's influencer, so no run sees an earlier one. The sidebar lists each task's latest run; click a task in the Scheduled tab to see all of them. Deleting a chat leaves its task alone.
+  A reconciler in the worker sweeps every minute; runs missed while the worker was down fire once when it
+  comes back. The same actions are at `/api/routines`: `GET`, `POST`, `PUT /{id}` (edit), `PATCH /{id}` (pause or resume),
+  `GET /{id}/runs`, `POST /{id}/run` and `DELETE /{id}`.
 
 Run the worker on its own with `uv run lumora-worker` (or `uv run lumora --no-worker` to run only the
 app). The worker must be running for jobs and routines to execute; jobs queued while it is down run

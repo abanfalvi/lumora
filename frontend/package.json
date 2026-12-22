@@ -12,6 +12,8 @@
     "@fullcalendar/core": "6.1.22",
     "@fullcalendar/daygrid": "6.1.22",
     "@fullcalendar/react": "6.1.22",
+    "@radix-ui/react-dropdown-menu": "^2.3.1",
+    "@radix-ui/react-select": "^2.5.1",
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

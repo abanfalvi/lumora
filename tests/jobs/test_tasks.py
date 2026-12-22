@@ -8,10 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.jobs import store, tasks
+from src.api import db
+from src.jobs import schedule, store, tasks
 
 HEX = "0123456789abcdef0123456789abcdef"
 ROOT = f"orchestrator::web::{HEX}"
+
+
+DAILY = {"frequency": "daily", "time": "09:00", "day": None, "timezone": "UTC"}
 
 
 class FakeSchedule:
@@ -185,8 +189,9 @@ def test_reconcile_fires_due_routines_and_advances(monkeypatch):
     now = datetime.now(timezone.utc)
     past = (now - timedelta(minutes=5)).isoformat()
     future = (now + timedelta(hours=1)).isoformat()
-    due_id = store.create_routine(1, ROOT, "produce today's post", 60, past)
-    store.create_routine(1, ROOT, "not yet", 60, future)
+    influencer = db.create_influencer("Zoe", "")
+    due_id = store.create_routine(influencer["id"], "produce today's post", DAILY, past)
+    store.create_routine(influencer["id"], "not yet", DAILY, future)
 
     job_ids = tasks._reconcile_routines_impl(now)
 
@@ -196,13 +201,48 @@ def test_reconcile_fires_due_routines_and_advances(monkeypatch):
     assert job["status"] == "queued"
     assert job["payload"]["routine_id"] == due_id
     assert job["payload"]["instruction"] == "produce today's post"
-    assert job["callback_thread"] == ROOT
+    (run,) = db.list_routine_chats(due_id)
+    assert job["callback_thread"] == run["thread_id"]
+    assert (job["payload"]["chat_id"], run["title"]) == (run["id"], "produce today's post")
+    assert [audit["chat_id"] for audit in store.list_audits()] == [run["id"]]
     assert runner.calls == [((job_ids[0],), 1)]
 
-    # next_run_at advanced by the interval, so it is no longer due
+    # next_run_at advanced to the next 09:00, so it is no longer due
     assert store.due_routines(now.isoformat()) == []
     routine = store.get_routine(due_id)
-    assert routine["next_run_at"] == (now + timedelta(minutes=60)).isoformat()
+    assert routine["next_run_at"] == schedule.next_run(DAILY, now)
+
+
+def new_routine() -> tuple[dict, dict]:
+    influencer = db.create_influencer("Zoe", "")
+    routine_id = store.create_routine(influencer["id"], "post", DAILY, "2999-01-01T00:00:00+00:00")
+    return influencer, store.get_routine(routine_id)
+
+
+def test_every_run_gets_a_chat_and_thread_of_its_own(monkeypatch):
+    monkeypatch.setattr(tasks, "run_routine_turn", FakeSchedule())
+    _, routine = new_routine()
+
+    first, second = (store.get_job(tasks.fire_routine(routine)) for _ in range(2))
+
+    assert first["callback_thread"] != second["callback_thread"]
+    assert [chat["id"] for chat in db.list_routine_chats(routine["id"])] == [
+        second["payload"]["chat_id"],
+        first["payload"]["chat_id"],
+    ]
+
+
+def test_a_run_of_a_deleted_task_leaves_no_empty_chat(monkeypatch):
+    monkeypatch.setattr(tasks, "run_routine_turn", FakeSchedule())
+    influencer, routine = new_routine()
+    job_id = tasks.fire_routine(routine)
+    store.delete_routine(routine["id"])
+
+    tasks._run_routine_turn_job(job_id)
+
+    assert store.get_job(job_id)["result"] == "skipped: the routine was deleted"
+    assert db.list_chats(influencer["id"]) == []
+    assert store.list_audits() == []
 
 
 def test_routine_turn_invokes_orchestrator(monkeypatch):
@@ -210,7 +250,7 @@ def test_routine_turn_invokes_orchestrator(monkeypatch):
     monkeypatch.setattr(tasks, "_invoke_orchestrator", invoke)
     monkeypatch.setattr(tasks, "_chat_influencer", lambda thread_id: {"slug": "zoe"})
 
-    routine_id = store.create_routine(1, ROOT, "produce today's post", 60, "2999-01-01T00:00:00+00:00")
+    routine_id = store.create_routine(1, "produce today's post", DAILY, "2999-01-01T00:00:00+00:00")
     job_id = store.create_job(
         "routine_turn",
         {"routine_id": routine_id, "chat_id": 1, "instruction": "produce today's post"},

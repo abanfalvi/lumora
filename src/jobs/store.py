@@ -33,6 +33,9 @@ def init_db() -> None:
     if _initialized:
         return
     with connect() as conn:
+        # Routines used to repeat every N minutes; those rows have no calendar schedule, so set them aside.
+        if any(column["name"] == "interval_minutes" for column in conn.execute("PRAGMA table_info(routines)")):
+            conn.execute("ALTER TABLE routines RENAME TO routines_interval")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS jobs (
@@ -58,10 +61,12 @@ def init_db() -> None:
             );
             CREATE TABLE IF NOT EXISTS routines (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                chat_id INTEGER NOT NULL,
-                thread_id TEXT NOT NULL,
+                influencer_id INTEGER NOT NULL,
                 instruction TEXT NOT NULL,
-                interval_minutes INTEGER NOT NULL,
+                frequency TEXT NOT NULL,  -- daily, weekly or monthly
+                time TEXT NOT NULL,       -- HH:MM in `timezone`
+                day INTEGER,              -- weekday (Monday is 0) or day of month; NULL for daily
+                timezone TEXT NOT NULL,
                 next_run_at TEXT NOT NULL,
                 active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
@@ -244,13 +249,14 @@ def live_leases() -> dict[str, str]:
 
 # ---------- routines ----------
 
-def create_routine(chat_id: int, thread_id: str, instruction: str, interval_minutes: int, next_run_at: str) -> int:
+def create_routine(influencer_id: int, instruction: str, schedule: dict, next_run_at: str) -> int:
     _ensure_init()
     with connect() as conn:
         cur = conn.execute(
-            "INSERT INTO routines (chat_id, thread_id, instruction, interval_minutes, next_run_at, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (chat_id, thread_id, instruction, interval_minutes, next_run_at, _now()),
+            "INSERT INTO routines (influencer_id, instruction, frequency, time, day, timezone,"
+            " next_run_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (influencer_id, instruction, schedule["frequency"], schedule["time"], schedule["day"],
+             schedule["timezone"], next_run_at, _now()),
         )
         return cur.lastrowid
 
@@ -266,13 +272,27 @@ def get_routine(routine_id: int) -> dict | None:
         return _routine_dict(row) if row else None
 
 
-def list_routines(chat_id: int) -> list[dict]:
+def list_routines() -> list[dict]:
     _ensure_init()
     with connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM routines WHERE chat_id = ? ORDER BY id", (chat_id,)
-        ).fetchall()
-        return [_routine_dict(row) for row in rows]
+        return [_routine_dict(row) for row in conn.execute("SELECT * FROM routines ORDER BY next_run_at, id")]
+
+
+def update_routine(routine_id: int, instruction: str, schedule: dict, active: bool, next_run_at: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            "UPDATE routines SET instruction = ?, frequency = ?, time = ?, day = ?, timezone = ?, active = ?,"
+            " next_run_at = ? WHERE id = ?",
+            (instruction, schedule["frequency"], schedule["time"], schedule["day"], schedule["timezone"],
+             int(active), next_run_at, routine_id),
+        )
+
+
+def set_routine_active(routine_id: int, active: bool, next_run_at: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            "UPDATE routines SET active = ?, next_run_at = ? WHERE id = ?", (int(active), next_run_at, routine_id)
+        )
 
 
 def delete_routine(routine_id: int) -> bool:
@@ -282,10 +302,10 @@ def delete_routine(routine_id: int) -> bool:
         return cur.rowcount > 0
 
 
-def delete_chat_routines(chat_id: int) -> None:
+def delete_influencer_routines(influencer_id: int) -> None:
     _ensure_init()
     with connect() as conn:
-        conn.execute("DELETE FROM routines WHERE chat_id = ?", (chat_id,))
+        conn.execute("DELETE FROM routines WHERE influencer_id = ?", (influencer_id,))
 
 
 def due_routines(now: str) -> list[dict]:

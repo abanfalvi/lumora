@@ -3,13 +3,60 @@ from langchain_core.messages import ToolMessage
 from langchain.tools import tool, ToolRuntime
 
 import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from dotenv import load_dotenv
-from typing import Literal
+from langchain_core.messages import HumanMessage
+from pydantic import ValidationError
+from typing import Literal, get_args
 
 load_dotenv()
 
 from .state import OrchestratorState
 from ..agents.persona_summaries import stored_summary
+
+Weekday = Literal["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+WEEKDAYS = list(get_args(Weekday))
+
+
+def _chat_influencer(runtime: ToolRuntime) -> dict | None:
+    """The influencer whose chat this is: scheduled tasks belong to her."""
+    from ..api import db
+    from ..jobs.dispatch import root_thread_id
+
+    chat = db.get_chat_by_thread(root_thread_id(runtime.config["configurable"]["thread_id"]))
+    return db.get_influencer(chat["influencer_id"]) if chat else None
+
+
+def _in_scheduled_run(runtime: ToolRuntime) -> bool:
+    """A scheduled run must not add, change or remove tasks: nobody asked it to just now."""
+    asked = next((m.text for m in reversed(runtime.state["messages"]) if isinstance(m, HumanMessage)), "")
+    if asked.startswith("[Active influencer:"):
+        asked = asked.split("\n\n", 1)[-1]
+    return asked.startswith(("[Background job #", "[Scheduled routine #"))
+
+
+def _tasks_of(influencer: dict | None) -> dict[int, dict]:
+    from ..jobs import store
+
+    if influencer is None:
+        return {}
+    return {r["id"]: r for r in store.list_routines() if r["influencer_id"] == influencer["id"]}
+
+
+def _describe(routine: dict) -> str:
+    when = {
+        "daily": "daily",
+        "weekly": f"every {WEEKDAYS[routine['day'] or 0]}",
+        "monthly": f"monthly on day {routine['day']}",
+    }[routine["frequency"]]
+    if routine["active"]:
+        first = datetime.fromisoformat(routine["next_run_at"]).astimezone(ZoneInfo(routine["timezone"]))
+        state = f"next run {first:%A %d %B %Y at %H:%M}"
+    else:
+        state = "paused"
+    return f"Task #{routine['id']}: {when} at {routine['time']} ({routine['timezone']}), {state}. {routine['instruction']}"
 
 
 def persona_workflow_config(orchestrator_thread_id: str) -> dict:
@@ -256,3 +303,141 @@ class AgentTools:
             persona = f.read()
 
         return persona
+
+    @tool
+    @staticmethod
+    def schedule_task(
+        instruction: str,
+        frequency: Literal["daily", "weekly", "monthly"],
+        time: str,
+        runtime: ToolRuntime[None, OrchestratorState],
+        weekday: Weekday | None = None,
+        day_of_month: int | None = None,
+    ) -> str:
+        """Create a recurring task for this chat's influencer. It appears in the Scheduled tab and
+        runs the instruction daily, weekly or monthly, each run showing in a new chat of its own.
+
+        Call this only when the user asks for something to repeat on a schedule. It does not do the
+        work now, and it cannot schedule a one-off.
+
+        Args:
+            instruction: What to do on each run. The runs can't see this conversation, so state
+                everything they need. Leave the schedule itself out of it.
+            frequency: How often it runs.
+            time: When, as 24-hour HH:MM in the user's local time. Ask the user if they gave none.
+            weekday: Required for a weekly task.
+            day_of_month: Required for a monthly task, 1 to 31. Shorter months run on their last day.
+
+        Returns:
+            What was scheduled and when it first runs, or why nothing was.
+        """
+        from ..api.jobs import RoutineIn, create_routine
+
+        if frequency == "daily" and weekday is not None and day_of_month is not None:
+            return "Cannot provide a weekday and/or day of month for a task that should run daily at a given time."
+        elif frequency == "weekly" and day_of_month is not None:
+            return "Cannot provide the day of month for a task that is scheduled to run weekly."
+        
+        if _in_scheduled_run(runtime):
+            return "Not scheduled: this is already a scheduled run. Carry out the instruction instead."
+        influencer = _chat_influencer(runtime)
+        if influencer is None or not influencer["slug"]:
+            return "Not scheduled: this chat's influencer has no persona yet. Create the persona first."
+        if not runtime.state.get("timezone"):
+            return "Not scheduled: the user's time zone is unknown. Ask them to send the request again from the app."
+
+        days = {"weekly": WEEKDAYS.index(weekday) if weekday else None, "monthly": day_of_month}
+        try:
+            body = RoutineIn(
+                influencer_id=influencer["id"], instruction=instruction, frequency=frequency, time=time,
+                day=days.get(frequency), timezone=runtime.state["timezone"],
+            )
+        except ValidationError as error:
+            return f"Not scheduled: {error.errors()[0]['msg']}"
+
+        same = body.model_dump(include={"instruction", "frequency", "time", "day", "timezone"})
+        for routine in _tasks_of(influencer).values():
+            # A repeated call, e.g. after an interrupted turn, must not add a second copy.
+            if same.items() <= routine.items():
+                state = "" if routine["active"] else " It is paused; the user can resume it in the Scheduled tab."
+                return f"Already scheduled as task #{routine['id']}.{state}"
+        return f"Scheduled. {_describe(create_routine(body))}"
+
+    @tool
+    @staticmethod
+    def list_scheduled_tasks(runtime: ToolRuntime[None, OrchestratorState]) -> str:
+        """List this chat's influencer's scheduled tasks, with their ids, schedules and instructions.
+        Call it before editing or deleting one, to find the task the user means."""
+        tasks = _tasks_of(_chat_influencer(runtime))
+        return "\n".join(map(_describe, tasks.values())) or "This influencer has no scheduled tasks."
+
+    @tool
+    @staticmethod
+    def edit_scheduled_task(
+        task_id: int,
+        runtime: ToolRuntime[None, OrchestratorState],
+        instruction: str | None = None,
+        frequency: Literal["daily", "weekly", "monthly"] | None = None,
+        time: str | None = None,
+        weekday: Weekday | None = None,
+        day_of_month: int | None = None,
+        paused: bool | None = None,
+    ) -> str:
+        """Change, pause or resume a scheduled task. Pass only what the user wants changed.
+
+        Args:
+            task_id: From `list_scheduled_tasks`.
+            instruction: The new instruction, complete and self-contained; it replaces the old one.
+            frequency: The new frequency. Switching to weekly needs `weekday`, to monthly `day_of_month`.
+            time: The new time, 24-hour HH:MM in the user's local time.
+            weekday: The new day of a weekly task.
+            day_of_month: The new day of a monthly task, 1 to 31.
+            paused: True to pause it, False to resume it.
+
+        Returns:
+            The task as it now is, or why nothing changed.
+        """
+        from ..api.jobs import RoutineSpec, save_routine
+
+        if _in_scheduled_run(runtime):
+            return "Not changed: a scheduled run cannot edit tasks."
+        routine = _tasks_of(_chat_influencer(runtime)).get(task_id)
+        if routine is None:
+            return f"Not changed: this influencer has no task #{task_id}."
+
+        new_frequency = frequency or routine["frequency"]
+        day = {"weekly": WEEKDAYS.index(weekday) if weekday else None, "monthly": day_of_month}.get(new_frequency)
+        if day is None and new_frequency == routine["frequency"]:
+            day = routine["day"]
+        try:
+            body = RoutineSpec(
+                instruction=routine["instruction"] if instruction is None else instruction,
+                frequency=new_frequency,
+                time=time or routine["time"],
+                day=day,
+                # A new time is meant where the user is now; otherwise the task keeps its zone.
+                timezone=(time and runtime.state.get("timezone")) or routine["timezone"],
+            )
+        except ValidationError as error:
+            return f"Not changed: {error.errors()[0]['msg']}"
+
+        active = bool(routine["active"]) if paused is None else not paused
+        return f"Updated. {_describe(save_routine(routine, body, active))}"
+
+    @tool
+    @staticmethod
+    def delete_scheduled_task(task_id: int, runtime: ToolRuntime[None, OrchestratorState]) -> str:
+        """Delete a scheduled task for good. The chats of its past runs are kept. Call it only when
+        the user asked for this task to be deleted; to stop it for a while, pause it instead.
+
+        Args:
+            task_id: From `list_scheduled_tasks`.
+        """
+        from ..api.jobs import remove_routine
+
+        if _in_scheduled_run(runtime):
+            return "Not deleted: a scheduled run cannot delete tasks."
+        if task_id not in _tasks_of(_chat_influencer(runtime)):
+            return f"Not deleted: this influencer has no task #{task_id}."
+        remove_routine(task_id)
+        return f"Deleted task #{task_id}."

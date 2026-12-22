@@ -1,6 +1,3 @@
-# Main Orchestrator Agent
-# Aim: Main point of contact to get something done for the user
-
 import asyncio
 
 from dotenv import load_dotenv
@@ -35,6 +32,10 @@ all_tools = [
     AgentTools.submit_persona_review,
     AgentTools.read_persona_info,
     AgentTools.call_response_engagement_agent,
+    AgentTools.schedule_task,
+    AgentTools.list_scheduled_tasks,
+    AgentTools.edit_scheduled_task,
+    AgentTools.delete_scheduled_task,
 ]
 
 async def build_orchestrator():

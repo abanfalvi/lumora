@@ -4,6 +4,7 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import type { EventInput } from "@fullcalendar/core";
 import { api } from "../api";
 import type { CalendarPost, CalendarResponse } from "../types";
+import { Dropdown } from "./Dropdown";
 import { Modal } from "./Modal";
 
 // Entries only carry dates, so week and day are day grids too: an hourly grid would sit empty.
@@ -59,18 +60,15 @@ export function CalendarView() {
       </header>
 
       <div className="toolbar">
-        <select
-          value={influencerId ?? ""}
-          onChange={(e) => setInfluencerId(e.target.value ? Number(e.target.value) : null)}
+        <Dropdown
+          value={influencerId === null ? "all" : String(influencerId)}
+          onChange={(value) => setInfluencerId(value === "all" ? null : Number(value))}
           aria-label="Influencer"
-        >
-          <option value="">All influencers</option>
-          {influencers.map(([id, name]) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "all", label: "All influencers" },
+            ...influencers.map(([id, name]) => ({ value: String(id), label: name })),
+          ]}
+        />
       </div>
 
       {error && <p className="error-text">Couldn't load the calendar: {error}</p>}

@@ -52,10 +52,16 @@ def _with_context(influencer: dict, text: str) -> str:
 
 async def apply_chat_context(agent, config: dict, values: dict, influencer: dict, text: str) -> str:
     """Tell the orchestrator which influencer the chat is about, for a message
-    about to be sent to it: saves her name to the thread's state, for the tools,
-    and returns the message with the context line, for the model."""
-    if influencer["slug"] and values.get("influencer_name") != influencer["slug"]:
-        await agent.aupdate_state(config, {"influencer_name": influencer["slug"]})
+    about to be sent to it: saves her name and voice to the thread's state, for
+    the tools, and returns the message with the context line, for the model."""
+    if influencer["slug"]:
+        persona = {"influencer_name": influencer["slug"]}
+        # Only the chat that made the persona has her voice in its state; any other reads her files.
+        voice = db.persona_voice(influencer["slug"])
+        if voice:
+            persona["voice_name"] = voice
+        if any(values.get(key) != value for key, value in persona.items()):
+            await agent.aupdate_state(config, persona)
     return _with_context(influencer, text)
 
 
@@ -172,9 +178,9 @@ def get_avatar(influencer_id: int):
 
 @router.delete("/influencers/{influencer_id}", status_code=204)
 async def delete_influencer(influencer_id: int):
+    job_store.delete_influencer_routines(influencer_id)  # first, so no new run starts a chat
     for chat in db.list_chats(influencer_id):
         await turns.stop(chat["id"])
-        job_store.delete_chat_routines(chat["id"])
         job_store.delete_chat_audit(chat["id"])
     db.delete_influencer(influencer_id)
 
@@ -206,7 +212,6 @@ def get_chat(chat_id: int):
 @router.delete("/chats/{chat_id}", status_code=204)
 async def delete_chat(chat_id: int):
     await turns.stop(chat_id)
-    job_store.delete_chat_routines(chat_id)
     job_store.delete_chat_audit(chat_id)
     db.delete_chat(chat_id)
 
@@ -274,6 +279,7 @@ async def get_review_image(chat_id: int, index: int):
 
 class MessageIn(BaseModel):
     content: str = Field(min_length=1)
+    timezone: str | None = None  # the browser's, for tasks the orchestrator schedules
 
 
 def _turn_response(events) -> StreamingResponse:
@@ -296,7 +302,7 @@ async def send_message(chat_id: int, body: MessageIn):
         raise HTTPException(409, "This chat is busy with a background update. Try again in a moment.")
     try:
         if chat["title"] == "New chat":
-            db.touch_chat(chat_id, title=text[:60] + ("…" if len(text) > 60 else ""))
+            db.touch_chat(chat_id, title=db.chat_title(text))
         else:
             db.touch_chat(chat_id)
         job_store.register_audit(chat["thread_id"], chat_id)  # for chats older than scheduled audits
@@ -323,7 +329,7 @@ async def send_message(chat_id: int, body: MessageIn):
             yield {"type": "history", "items": [*history, {"type": "message", "role": "user", "content": text}]}
 
             async for mode, data in agent.astream(
-                {"messages": [("user", message)]},
+                {"messages": [("user", message)], **({"timezone": body.timezone} if body.timezone else {})},
                 config=config,
                 stream_mode=["values", "custom"],
             ):

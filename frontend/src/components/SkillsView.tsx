@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ClipboardPaste, FlaskConical, Search, Sparkles } from "lucide-react";
 import { api } from "../api";
 import type { SkillAgent, SkillSummary } from "../types";
+import { Dropdown } from "./Dropdown";
 import { SkillEditor, type SkillEditorMode } from "./SkillEditor";
 
 const ALL = "all";
@@ -61,14 +62,12 @@ export function SkillsView() {
           <Search size={16} className="muted" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search for skills" />
         </div>
-        <select value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)} aria-label="Filter by agent">
-          <option value={ALL}>All agents</option>
-          {agents.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.label}
-            </option>
-          ))}
-        </select>
+        <Dropdown
+          value={agentFilter}
+          onChange={setAgentFilter}
+          aria-label="Filter by agent"
+          options={[{ value: ALL, label: "All agents" }, ...agents.map((a) => ({ value: a.id, label: a.label }))]}
+        />
       </div>
 
       {error && <p className="error-text">{error}</p>}

@@ -11,6 +11,8 @@ import type {
   PersonaReview,
   ProviderDetail,
   ProviderOption,
+  Routine,
+  Schedule,
   Skill,
   SkillAgent,
   SkillDraft,
@@ -101,6 +103,20 @@ export const api = {
     request<void>(`/api/connectors/influencers/${influencerId}/channel`, { method: "DELETE" }),
 
   getCalendar: () => request<CalendarResponse>("/api/calendar"),
+
+  listRoutines: () => request<Routine[]>("/api/routines"),
+  listRoutineRuns: (id: number) => request<Chat[]>(`/api/routines/${id}/runs`),
+  createRoutine: (influencerId: number, instruction: string, schedule: Schedule, timezone: string) =>
+    request<Routine>("/api/routines", json({ influencer_id: influencerId, instruction, timezone, ...schedule })),
+  updateRoutine: (id: number, instruction: string, schedule: Schedule, timezone: string) =>
+    request<Routine>(`/api/routines/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ instruction, timezone, ...schedule }),
+    }),
+  setRoutineActive: (id: number, active: boolean) =>
+    request<Routine>(`/api/routines/${id}`, { method: "PATCH", body: JSON.stringify({ active }) }),
+  runRoutine: (id: number) => request<void>(`/api/routines/${id}/run`, { method: "POST" }),
+  deleteRoutine: (id: number) => request<void>(`/api/routines/${id}`, { method: "DELETE" }),
 };
 
 /**
@@ -116,7 +132,7 @@ export async function sendMessage(
   const response = await fetch(`/api/chats/${chatId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   });
   if (response.status === 409) throw new ApiError(409, "This chat is still working on your previous message.");
   if (!response.ok) throw new ApiError(response.status, `Sending failed (${response.status})`);

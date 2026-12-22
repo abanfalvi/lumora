@@ -4,6 +4,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import get_args
 
 DB_PATH = Path("checkpoints/web_app.db")
 INFLUENCERS_DIR = Path("src/influencers")
@@ -38,7 +39,8 @@ def init_db() -> None:
                 title TEXT NOT NULL DEFAULT 'New chat',
                 thread_id TEXT NOT NULL UNIQUE,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                routine_id INTEGER  -- the scheduled task this chat is a run of; NULL for an ordinary chat
             );
             -- What each turn showed while it ran, including what the orchestrator's
             -- checkpoints don't hold: progress steps and errors.
@@ -76,6 +78,12 @@ def init_db() -> None:
             );
             """
         )
+        # Added to databases from before scheduled tasks. The app and the worker may both get here at once.
+        try:
+            conn.execute("ALTER TABLE chats ADD COLUMN routine_id INTEGER")
+        except sqlite3.OperationalError as error:
+            if "duplicate column" not in str(error):
+                raise
 
 
 def _blurb(slug: str | None) -> str:
@@ -87,6 +95,18 @@ def _blurb(slug: str | None) -> str:
         return ""
     match = re.search(r"Archetype.*?:\s*(.+)", path.read_text(encoding="utf-8"))
     return match.group(1).strip() if match else ""
+
+
+def persona_voice(slug: str) -> str | None:
+    """The voice chosen for the persona, as recorded in PERSONALITY.md, or None if it names none."""
+    from ..models import VOICE_NAMES
+
+    path = INFLUENCERS_DIR / slug / "PERSONALITY.md"
+    if not path.exists():
+        return None
+    match = re.search(r"Selected voice[*\s]*:[*\s]*([a-z]+)", path.read_text(encoding="utf-8"), re.IGNORECASE)
+    written = match.group(1).lower() if match else None
+    return next((name for name in get_args(VOICE_NAMES) if name.lower() == written), None)
 
 
 def import_existing_influencers() -> None:
@@ -168,8 +188,15 @@ def delete_influencer(influencer_id: int) -> None:
         conn.execute("DELETE FROM influencers WHERE id = ?", (influencer_id,))
 
 
+def chat_title(text: str) -> str:
+    """A chat's title, from the message or instruction that started it."""
+    line = " ".join(text.split())
+    return line[:60] + ("…" if len(line) > 60 else "")
+
+
 def _chat_dict(row: sqlite3.Row) -> dict:
-    return {key: row[key] for key in ("id", "influencer_id", "title", "thread_id", "created_at", "updated_at")}
+    keys = ("id", "influencer_id", "title", "thread_id", "created_at", "updated_at", "routine_id")
+    return {key: row[key] for key in keys}
 
 
 def list_chats(influencer_id: int) -> list[dict]:
@@ -192,15 +219,29 @@ def get_chat_by_thread(thread_id: str) -> dict | None:
     return _chat_dict(row) if row else None
 
 
-def create_chat(influencer_id: int) -> dict:
+def create_chat(influencer_id: int, title: str = "New chat", routine_id: int | None = None) -> dict:
     now = _now()
     with connect() as conn:
         cur = conn.execute(
-            "INSERT INTO chats (influencer_id, thread_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
-            (influencer_id, f"orchestrator::web::{uuid.uuid4().hex}", now, now),
+            "INSERT INTO chats (influencer_id, title, thread_id, created_at, updated_at, routine_id)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (influencer_id, title, f"orchestrator::web::{uuid.uuid4().hex}", now, now, routine_id),
         )
         chat_id = cur.lastrowid
     return get_chat(chat_id)
+
+
+def list_routine_chats(routine_id: int) -> list[dict]:
+    """The chats of a scheduled task's runs, newest first."""
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM chats WHERE routine_id = ? ORDER BY id DESC", (routine_id,)).fetchall()
+    return [_chat_dict(r) for r in rows]
+
+
+def unlink_routine_chats(routine_id: int) -> None:
+    """Turn a deleted task's runs into ordinary chats, so none drops out of sight."""
+    with connect() as conn:
+        conn.execute("UPDATE chats SET routine_id = NULL WHERE routine_id = ?", (routine_id,))
 
 
 def touch_chat(chat_id: int, title: str | None = None) -> None:

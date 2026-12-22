@@ -11,7 +11,7 @@ interface ModalProps {
 
 export function Modal({ title, onClose, children, footer, wide }: ModalProps) {
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && onClose(); // an open dropdown takes Escape first
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);

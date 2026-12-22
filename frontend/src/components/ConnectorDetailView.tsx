@@ -4,6 +4,7 @@ import { api } from "../api";
 import { href } from "../route";
 import type { ChannelInfo, ChannelMapping, ConnectionInfo, Influencer, ProviderDetail, ToolInfo } from "../types";
 import { ConnectorIcon } from "./ConnectorIcon";
+import { Dropdown } from "./Dropdown";
 
 export function ConnectorDetailView({ name }: { name: string }) {
   const [provider, setProvider] = useState<ProviderDetail | null>(null);
@@ -419,36 +420,29 @@ function InfluencerChannelRow({
           {mapping ? `${mapping.channel_name} · ${mapping.label || mapping.provider}` : "no channel of its own: publishes through the default BUFFER_API_KEY account, if one is set"}
         </span>
         <div className="influencer-channel-form">
-          <select
-            value={connectionId}
-            onChange={(e) => pickConnection(e.target.value)}
+          <Dropdown
+            value={String(connectionId)}
+            onChange={pickConnection}
             aria-label={`Connection for ${influencer.name}`}
-          >
-            <option value="">Choose a connection</option>
-            {connections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.label || c.provider} ({c.provider})
-              </option>
-            ))}
-          </select>
+            placeholder="Choose a connection"
+            options={connections.map((c) => ({ value: String(c.id), label: `${c.label || c.provider} (${c.provider})` }))}
+          />
           <button className="button ghost" onClick={() => void loadChannels()} disabled={busy || !connectionId}>
             <RefreshCw size={16} /> Load channels
           </button>
-          <select
+          <Dropdown
             value={channelId}
-            onChange={(e) => setChannelId(e.target.value)}
+            onChange={setChannelId}
             aria-label={`Channel for ${influencer.name}`}
-          >
-            <option value="">Choose a channel</option>
-            {channels.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.service})
-              </option>
-            ))}
-          </select>
+            placeholder="Choose a channel"
+            options={channels.map((c) => ({ value: c.id, label: `${c.name} (${c.service})` }))}
+          />
           <input
             value={manualId}
-            onChange={(e) => setManualId(e.target.value)}
+            onChange={(e) => {
+              setManualId(e.target.value);
+              setChannelId("");
+            }}
             placeholder="or paste a channel id"
             aria-label={`Manual channel id for ${influencer.name}`}
           />
