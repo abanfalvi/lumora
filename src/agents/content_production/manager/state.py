@@ -9,7 +9,6 @@ from langchain.agents import AgentState
 class ManagerState(AgentState):
     influencer_name: str
     voice_name: str
-    active_step: str
     verify_end_retries: NotRequired[int]
 
 

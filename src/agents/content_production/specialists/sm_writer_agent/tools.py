@@ -14,7 +14,8 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from ...blocked import set_block
-from ...utils import FileEditingTools, SkillLoadingTools
+from ...utils import FileEditingTools
+from ....skill_loading import SkillLoadingTools
 from ....persona_summaries import read_persona
 from .state import ContentCreatorState
 from .utils import find_media_file, index_media_files

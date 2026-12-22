@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from huey import crontab
 from langchain_core.messages import AIMessage, HumanMessage
 
-from . import loop, store
+from . import audits, loop, store
 from .queue import huey
 
 logger = logging.getLogger(__name__)
@@ -406,6 +406,13 @@ def _reconcile_routines_impl(now: datetime | None = None) -> list[int]:
 @huey.periodic_task(crontab(minute="*"))
 def reconcile_routines() -> None:
     _reconcile_routines_impl()
+
+
+# ---------- scheduled audits ----------
+
+@huey.periodic_task(crontab(minute="*/5"))
+def audit_idle_chats() -> None:
+    audits.sweep()
 
 
 # ---------- consumer startup ----------

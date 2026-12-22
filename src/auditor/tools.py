@@ -1,42 +1,20 @@
 from langchain.tools import tool, ToolRuntime
 
-import os, frontmatter, uuid, json
-from pathlib import Path
+import uuid, json
 from dotenv import load_dotenv
-from typing import List, Optional, Literal
+from typing import Optional, Literal
 from datetime import date
 from ..self_evolution import convert_to_skill
+from ..agents.skill_loading import SkillLoadingTools
 
 load_dotenv()
 
 from .state import AuditorState
 
-class SkillLoadingTools:
-
-    def load_skill(skill_name: str, skill_path: str) -> str:
-        "Load the content of the specific skill"
-        try:
-            post = frontmatter.load(f"{skill_path}/{skill_name}.md")
-        except:
-            return f"{skill_name} cannot be retrieved!"
-        return post.content
-
-    def load_skill_names(skill_path: str) -> List[dict] | str:
-        "Load the name and descriptions of the available skills"
-        os.makedirs(skill_path, exist_ok=True)
-        all_skills = list(Path(skill_path).glob("*.md"))
-        if all_skills:
-            all_metadata = []
-            for skill in all_skills:
-                post = frontmatter.load(skill)
-                all_metadata.append(post.metadata)
-            return all_metadata
-        else:
-            return "No skills available yet!"
-
 class AgentTools:
 
     @tool
+    @staticmethod
     def save_learnable_traces(active_agent: str, success_trace: bool, title: str, description: str, content: Optional[str], avoid: Optional[str], prefer: Optional[str], runtime: ToolRuntime[None, AuditorState]):
         """
         Store both positive and undesired exemplary traces that can be used for improving the specialist agents
@@ -69,66 +47,39 @@ class AgentTools:
             return "Undesired trace has been saved!"
 
     @tool
+    @staticmethod
     def call_skill_converter(runtime: ToolRuntime[None, AuditorState]) -> str:
         "Convert this influencer's saved successful traces into reusable skill files for the relevant specialist agents, then remove those traces from the store."
         convert_to_skill(runtime.state.get("influencer_name"), runtime.state.get("department_name"), runtime.store)
         return "Your created success traces have been converted to skills and deleted from storage"
 
     @tool
-    def read_existing_skills(agent_name: Literal['backstory_agent', 'character_design_agent', 'personality_agent', 'content_strategist_agent', 'sm_writer_agent'], skill_name: str = "") -> str:
+    @staticmethod
+    def read_existing_skills(agent_name: Literal['content_strategist_agent', 'sm_writer_agent'], runtime: ToolRuntime[None, AuditorState], skill_name: str = "") -> str:
         "Read the content of a specific skill file for the given specialist agent, by name. If you do not know the name of the specific skill, call the tool without, which will retrieve the list of skills belonging to the agent with their descriptions."
-        os.makedirs(f"src/agents/content_production/specialists/{agent_name}/skills", exist_ok=True)
+        skill_path = f"src/agents/{runtime.state.get('department_name')}/specialists/{agent_name}/skills"
         if skill_name:
-            with open(f"src/agents/content_production/specialists/{agent_name}/skills/{skill_name}.md", "r", encoding="utf-8") as f:
-                data = f.read()
-            return data
-        else:
-            skills = list(Path(f"src/agents/content_production/specialists/{agent_name}/skills").glob("*.md"))
-            if skills:
-                return "\n\n".join([SkillLoadingTools.load_skill_names(path) for path in skills])
-            return "No skills found for this agent"
-
+            return SkillLoadingTools.load_skill(skill_name, skill_path)
+        return str(SkillLoadingTools.load_skill_names(skill_path))
 
     @staticmethod
-    def update_task_board(task: str, runtime: ToolRuntime[None, AuditorState]) -> str:
-        with open(f"src/auditor/TASK_BOARD.json", "r", encoding="utf-8") as f:
-            task_board = json.load(f)
-
-        task_board.setdefault(runtime.state.get("today_date"), []).append({
-            "id": str(uuid.uuid4()),
-            "task": idea,
-            "content_type": content_type,
-            "platforms": platforms,
-            "status": "PLANNED",
-            "caption": "",
-            "asset_filenames": [],
-            "notes": notes
-        })
-
-    @staticmethod
-    def read_task_board() -> str:
-        with open(f"src/auditor/TASK_BOARD.json", "r", encoding="utf-8") as f:
-            task_board = json.load(f)
-        task_board = "\n\n".join(
-            f"{d}:\n" + "\n".join(
-                f"  - [{entry['status']}] {entry['theme']} ({entry['content_type']}, {', '.join(entry['platforms'])})"
-                for entry in entries
-            )
-            for d, entries in task_board.items()
-        )
-
-        return f"Today's date is: {str(date.today())}", task_board
-
-    @staticmethod
-    def extract_learnable_traces(thread_id: str, agent, active_agent: str):
+    def extract_learnable_traces(thread_id: str, agent, active_agent: str, after_step: int = -1) -> tuple[list[dict], int]:
+        "What the agent did after `after_step`, and the thread's latest step."
         trace = []
-        prev_len = 0
+        seen = set()  # ids, because compaction shortens and reorders the message list
 
-        history = list(agent.get_state_history({"configurable": {"thread_id": thread_id}}))
+        config = {"configurable": {"thread_id": thread_id}}
+        latest = agent.get_state(config).metadata
+        if latest is None or latest["step"] <= after_step:
+            return [], after_step
+
+        # Only the new checkpoints and the last audited one, which holds the ids already seen.
+        history = list(agent.get_state_history(config, limit=latest["step"] - after_step + 1))
         for snapshot in reversed(history):
-            messages = snapshot.values.get("messages", [])
-            new_messages = messages[prev_len:]
-            prev_len = len(messages)
+            new_messages = [msg for msg in snapshot.values.get("messages", []) if msg.id not in seen]
+            seen.update(msg.id for msg in new_messages)
+            if snapshot.metadata["step"] <= after_step:
+                continue
 
             for msg in new_messages:
                 if hasattr(msg, "tool_calls") and msg.tool_calls:
@@ -151,8 +102,8 @@ class AgentTools:
                     trace.append({
                         "step": snapshot.metadata["step"],
                         "active_agent": active_agent,
-                        "reasoning": "".join(b["reasoning"] for b in msg.content_blocks if b["type"] == "reasoning"),
+                        "reasoning": "".join(b.get("reasoning", "") for b in msg.content_blocks if b["type"] == "reasoning"),
                         "text": "".join(b["text"] for b in msg.content_blocks if b["type"] == "text"),
                     })
-        return trace
+        return trace, history[0].metadata["step"]
         

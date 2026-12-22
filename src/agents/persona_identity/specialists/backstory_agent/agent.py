@@ -15,7 +15,7 @@ from ....turn_guard import TurnGuard
 from ....send_backs import reset_send_backs
 from .tools import AgentTools
 from .state import BackstoryState
-from ...utils import checkpointer, on_tool_error, verify_artifact, render_available_skills
+from ...utils import checkpointer, on_tool_error, verify_artifact
 from .....memory_store import shared_memory_store
 
 load_dotenv()
@@ -31,15 +31,9 @@ model_fallback = ModelFallbackMiddleware(*fallback_models("everyday"))
 
 SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("backstory_agent/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
 
-SKILLS_PATH = r"src\agents\persona_identity\specialists\backstory_agent\skills"
-
 @dynamic_prompt
 def inject_character_design(request: ModelRequest) -> str:
     prompt = SYSTEM_PROMPT
-
-    skills = render_available_skills(SKILLS_PATH)
-    if skills:
-        prompt = f"{prompt}\n\n---\n\nThe following skills from past runs are available to guide your work:\n\n{skills}"
 
     influencer_name = request.state.get("influencer_name")
     if not influencer_name:

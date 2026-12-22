@@ -69,24 +69,6 @@ class FileEditingTools:
 
         return "The file has been successfully edited with your changes"
 
-def render_available_skills(skill_path: str) -> str:
-    """Render every skill under skill_path as a prompt-ready block, or '' if
-    none exist yet. Persona-identity specialists run too rarely for a
-    self-checked 'are there any skills?' tool call to pay for itself, so the
-    (usually empty) skills directory is injected straight into the system
-    prompt instead."""
-    os.makedirs(skill_path, exist_ok=True)
-    skills = sorted(Path(skill_path).glob("*.md"))
-    if not skills:
-        return ""
-    blocks = []
-    for skill in skills:
-        post = frontmatter.load(skill)
-        name = post.metadata.get("name", skill.stem)
-        description = post.metadata.get("description", "")
-        blocks.append(f"### {name}\n{description}\n\n{post.content}")
-    return "\n\n".join(blocks)
-
 def check_previous_influencers_persona(current_influencer: str | None, store) -> str:
     """Summarize every other already-designed influencer's persona, pulling the
     distilled character/personality/backstory summaries Content Production

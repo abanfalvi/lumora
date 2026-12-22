@@ -1,5 +1,4 @@
 from typing import TypedDict, Literal, Optional, Dict, List, Annotated
-from langchain.agents import AgentState
 from typing_extensions import NotRequired
 
 def _merge_profile_summaries(
@@ -25,7 +24,3 @@ class PersonaWorkflowState(TypedDict):
     approved_profiles: NotRequired[List[str]]
     status: Literal["approved", "needs_revision"]
     feedback: Optional[str]
-    lessons_learned: Dict[str, str]
-
-class LLExtractorState(AgentState):
-    active_step: NotRequired[Literal["save_learnable_traces"]]

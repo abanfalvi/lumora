@@ -175,6 +175,7 @@ async def delete_influencer(influencer_id: int):
     for chat in db.list_chats(influencer_id):
         await turns.stop(chat["id"])
         job_store.delete_chat_routines(chat["id"])
+        job_store.delete_chat_audit(chat["id"])
     db.delete_influencer(influencer_id)
 
 
@@ -189,7 +190,9 @@ def list_chats(influencer_id: int):
 def create_chat(influencer_id: int):
     if db.get_influencer(influencer_id) is None:
         raise HTTPException(404, "Influencer not found")
-    return db.create_chat(influencer_id)
+    chat = db.create_chat(influencer_id)
+    job_store.register_audit(chat["thread_id"], chat["id"])
+    return chat
 
 
 @router.get("/chats/{chat_id}")
@@ -204,6 +207,7 @@ def get_chat(chat_id: int):
 async def delete_chat(chat_id: int):
     await turns.stop(chat_id)
     job_store.delete_chat_routines(chat_id)
+    job_store.delete_chat_audit(chat_id)
     db.delete_chat(chat_id)
 
 
@@ -295,6 +299,7 @@ async def send_message(chat_id: int, body: MessageIn):
             db.touch_chat(chat_id, title=text[:60] + ("…" if len(text) > 60 else ""))
         else:
             db.touch_chat(chat_id)
+        job_store.register_audit(chat["thread_id"], chat_id)  # for chats older than scheduled audits
         turn_id = db.start_turn(chat_id, text)
     except Exception:
         job_store.release_lease(chat["thread_id"], holder)

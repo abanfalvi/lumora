@@ -1,71 +1,24 @@
 import logging
 from typing import Any, Awaitable, Callable
 
-from langchain.agents.middleware import wrap_model_call, after_agent, wrap_tool_call
+from langchain.agents.middleware import after_agent, wrap_tool_call
 from langchain.agents.middleware.pii import detect_email
-from langchain.agents.middleware.types import ModelRequest, ModelResponse, ToolCallRequest
+from langchain.agents.middleware.types import ToolCallRequest
 from langchain_core.messages import ToolMessage, HumanMessage
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from .state import ManagerState
-from .tools import ManagerTools
 from ..blocked import blocked_entry_in
 from ....connectors import SchedulingProvider
 
 logger = logging.getLogger(__name__)
-
-# The manager's own tools, per step. Publishing tools are added per agent at
-# build time — each influencer may publish through a different connection — so
-# this module-level config holds only the local tools; agent.py builds its own
-# copy and wraps it with make_apply_step_config.
-STEP_CONFIG = {
-    "content_creation": {
-        "tools": [
-            ManagerTools.call_content_strategist_agent,
-            ManagerTools.call_sm_content_writer_agent,
-            ManagerTools.read_content_calendar,
-            ManagerTools.mark_posted
-        ]
-    },
-    "trace_auditing": {
-        "tools": [ManagerTools.call_auditor]
-    }
-}
-
 
 def _redact(text: str) -> str:
     matches = detect_email(text)
     for m in sorted(matches, key=lambda m: m["start"], reverse=True):
         text = text[: m["start"]] + f"[REDACTED_{m['type'].upper()}]" + text[m["end"] :]
     return text
-
-
-def make_apply_step_config(step_config: dict):
-    """Build the per-step tool-restriction middleware for one agent.
-
-    A factory, not a module-level middleware: each influencer's agent carries
-    its own publishing tools, so the config must not be shared global state.
-    """
-    @wrap_model_call
-    async def apply_step_config(
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
-    ) -> ModelResponse:
-        """Configure agent behavior based on the current step."""
-        active_agent = request.state.get("active_step")
-
-        # Look up step configuration
-        stage_config = step_config[active_agent]
-
-        # Inject system prompt and step-specific tools
-        request = request.override(
-            tools=stage_config["tools"],
-        )
-
-        return await handler(request)
-
-    return apply_step_config
 
 
 def make_output_redactor(tool_names: set[str]):
@@ -95,7 +48,7 @@ def make_output_redactor(tool_names: set[str]):
 # The manager's own tools. Everything else it can call is the provider's.
 _LOCAL_TOOLS = {
     "call_content_strategist_agent", "call_sm_content_writer_agent", "read_content_calendar",
-    "call_auditor", "mark_posted",
+    "mark_posted",
 }
 
 
@@ -165,7 +118,7 @@ def verify_end(state: ManagerState, runtime: Runtime) -> dict[str, Any] | None:
     past_messages = state.get("messages", [])
     last_tool_message = next((m for m in reversed(past_messages) if isinstance(m, ToolMessage)), None)
     if last_tool_message is None or last_tool_message.name in [
-        "call_content_strategist_agent", "call_sm_content_writer_agent", "call_auditor", "mark_posted"
+        "call_content_strategist_agent", "call_sm_content_writer_agent", "mark_posted"
     ]:
         # Reset so a later task in the same thread starts this count fresh.
         return {"verify_end_retries": 0} if state.get("verify_end_retries") else None
@@ -180,7 +133,7 @@ def verify_end(state: ManagerState, runtime: Runtime) -> dict[str, Any] | None:
         "messages": [
             HumanMessage(content=(
                 "Your last tool call was not directed to call_content_strategist_agent, "
-                "call_sm_content_writer_agent, or call_auditor. Your task might not be finished yet!"
+                "call_sm_content_writer_agent, or mark_posted. Your task might not be finished yet!"
             ))
         ],
     }

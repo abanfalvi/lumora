@@ -1,5 +1,5 @@
 """`uv run lumora`: start the web app on one port (API + built frontend) plus the
-background worker that executes jobs (video creation, scheduled routines)."""
+background worker that executes jobs (video creation, scheduled routines, audits)."""
 import argparse
 import os
 import subprocess
@@ -32,7 +32,7 @@ def run() -> None:
         # event loop. It is a child of this process: when the app stops, the
         # worker stops with it (run `lumora-worker` separately to keep it up).
         worker = subprocess.Popen([sys.executable, "-m", "src.worker"], cwd=PROJECT_ROOT)
-        print("Background worker started (jobs: video creation, scheduled routines).")
+        print("Background worker started (jobs: video creation, scheduled routines, audits).")
 
     print(f"Lumora: http://{args.host}:{args.port}")
     try:

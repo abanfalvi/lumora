@@ -42,7 +42,7 @@ def test_the_manager_refuses_to_send_a_blocked_post_to_buffer(tmp_path, monkeypa
     async def run():
         agent = await manager.build_content_manager_agent()
         return await agent.ainvoke(
-            {"messages": "publish p1", "influencer_name": "ada", "active_step": "content_creation"},
+            {"messages": "publish p1", "influencer_name": "ada"},
             config={"configurable": {"thread_id": "t"}},
         )
 
@@ -78,7 +78,7 @@ def test_the_manager_cannot_publish_to_another_influencers_channel(tmp_path, mon
     async def run():
         agent = await manager.build_content_manager_agent("ada", resolved)
         return await agent.ainvoke(
-            {"messages": "publish", "influencer_name": "ada", "active_step": "content_creation"},
+            {"messages": "publish", "influencer_name": "ada"},
             config={"configurable": {"thread_id": "t"}},
         )
 

@@ -88,3 +88,39 @@ def test_deleting_a_chat_or_influencer_removes_its_routines(client, delete):
     assert client.delete(f"/api/{delete}/{target['id']}").status_code == 204
 
     assert store.get_routine(routine["id"]) is None
+
+
+def test_a_new_chat_is_registered_for_audits(client):
+    _, chat = make_chat(client)
+
+    (audit,) = store.list_audits()
+    assert (audit["thread_id"], audit["chat_id"], audit["last_run_at"]) == (chat["thread_id"], chat["id"], None)
+
+
+def test_an_older_chat_is_registered_when_a_message_is_sent(client, monkeypatch):
+    _, chat = make_chat(client)
+    store.delete_chat_audit(chat["id"])  # as if it was created before scheduled audits
+
+    async def unavailable():
+        raise RuntimeError("no orchestrator in this test")
+
+    monkeypatch.setattr("src.api.chat.get_orchestrator", unavailable)
+    for _ in range(2):
+        assert client.post(f"/api/chats/{chat['id']}/messages", json={"content": "hi"}).status_code == 200
+
+    assert [audit["chat_id"] for audit in store.list_audits()] == [chat["id"]]
+
+
+@pytest.mark.parametrize("delete", ["chats", "influencers"])
+def test_deleting_a_chat_or_influencer_removes_its_audit(client, delete):
+    influencer, chat = make_chat(client)
+    _, other = make_chat(client)
+    for thread in (chat["thread_id"], other["thread_id"]):
+        store.set_audited_step(f"{thread}:content_manager_agent:content_strategist_agent", 7)
+
+    target = chat if delete == "chats" else influencer
+    assert client.delete(f"/api/{delete}/{target['id']}").status_code == 204
+
+    assert [audit["chat_id"] for audit in store.list_audits()] == [other["id"]]
+    assert store.audited_step(f"{chat['thread_id']}:content_manager_agent:content_strategist_agent") == -1
+    assert store.audited_step(f"{other['thread_id']}:content_manager_agent:content_strategist_agent") == 7

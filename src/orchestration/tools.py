@@ -194,7 +194,7 @@ class AgentTools:
 
         Use this once an influencer persona already exists (`influencer_name` is set in state).
         The manager decides on its own whether the request needs calendar planning or actual
-        content generation, and handles auditing internally — you only need to state the
+        content generation — you only need to state the
         concrete content task.
 
         Args:
@@ -215,7 +215,6 @@ class AgentTools:
                 "messages": instruction,
                 "influencer_name": runtime.state.get("influencer_name"),
                 "voice_name": runtime.state.get("voice_name"),
-                "active_step": "content_creation",
             },
             config={"configurable": {"thread_id": content_manager_thread_id}},
             stream_mode=["values", "custom"]):

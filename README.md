@@ -90,7 +90,7 @@ when it starts again. All state — app database, checkpoints, job database, que
  ├─ Backstory              │                  │ runs without the orchestrator
  └─ human review           └─► Buffer         │
                                               │
-        every run ──► Auditor ──► lessons ──► skills ──► loaded into the specialists' next runs
+        content specialists' runs ──► Auditor (scheduled) ──► lessons
 ```
 
 Four ideas run through the design:
@@ -100,12 +100,12 @@ Four ideas run through the design:
    guardrails check generated images and captions against them.
 2. **Managers route, specialists work.** The orchestrator and the department managers don't create
    anything. They decide who acts next, hand over a concrete instruction, and report back what the
-   specialist actually did. Each manager's tools are restricted by step, so an agent can only call what
+   specialist actually did. Some agents' tools are restricted by step, so an agent can only call what
    the current phase allows.
 3. **Humans approve identity, machines police the output.** A person signs off on a new persona.
    Individual posts are not reviewed by a person. Automated reviewers check them before anything is published.
-4. **Runs improve the next run.** An auditor mines each run's traces for lessons, and successful ones
-   become skill files that the specialists load later.
+4. **Runs are reviewed.** A scheduled auditor mines the content specialists' traces for lessons and
+   saves them.
 
 ### The Orchestrator
 
@@ -127,7 +127,7 @@ A LangGraph workflow ([persona_workflow.py](src/agents/persona_identity/persona_
 
 ```
 Character Design ─┬─► Personality ─┐
-                  ├─► Backstory  ──┼─► human review ── approve ─► lessons learned
+                  ├─► Backstory  ──┼─► human review ── approve ─► done
                   └─► sample images│        │
                                    │        └ reject ─► re-run only the rejected specialists ─► review again
 ```
@@ -169,11 +169,11 @@ A **manager** coordinates two specialists and does the publishing itself.
   - a **caption check** against the personality: voice and tone, factual claims, values
 - The **manager** then publishes through the influencer's connected scheduling provider (Buffer
   today — see [Publishing connections](#publishing-connections)), using the public asset URLs the writer
-  recorded. It marks the entry `POSTED` only after it has been produced *and* published, then calls the auditor.
+  recorded. It marks the entry `POSTED` only after it has been produced *and* published.
 
 The manager does only what the instruction asks. A status question is answered from the calendar. A
 planning request goes to the strategist and stops. Only an explicit "produce" instruction starts
-production, publishing and auditing. Only one production request is ever in flight, and any email
+production and publishing. Only one production request is ever in flight, and any email
 addresses in Buffer account data are redacted before the model sees them.
 
 ### Publishing connections
@@ -212,16 +212,27 @@ One agent with two modes:
 
 ### How the system learns
 
-After a persona is approved, or a content cycle has run, the **Auditor** reads the checkpointed traces
-of the specialists involved (tool calls, results, reasoning). It saves only lessons that **generalise**:
+The **Auditor** runs on a schedule, never inside a chat turn. Every new chat is registered for it
+automatically; an older chat is registered when its next message is sent. The background worker then audits each
+chat that was used since its last audit, but only:
+
+- outside working hours: `LUMORA_WORK_HOURS` in `.env`, `09:00-18:00` by default, Monday to Friday in the
+  server's local time. Weekends count as outside working hours.
+- while nobody is chatting: no turn is running and no chat was updated in the last 15 minutes. If you start chatting
+  during an audit, the specialist being audited is finished in the background and the rest waits.
+
+The worker has to be running outside working hours for this to happen. It stops with `uv run lumora`, so
+leave the app open or run `uv run lumora-worker` separately. Audits are listed at `GET /api/jobs` with the kind `audit`.
+A failed one is retried after 12 hours.
+
+The auditor reads the checkpointed traces of the content production specialists (tool calls, results, reasoning), only the part it
+hasn't read before. It saves only lessons that **generalise**:
 they must still make sense with the date, entry id, filename and influencer name removed. Each is a
 success trace (a good call worth reinforcing) or a failure trace (an "avoid / prefer" pair), stored in the shared Postgres store under
 `(department, influencer, "auditing")`.
 
-Success traces are then converted into **skill files**. These are Markdown with a name and description
-in the frontmatter, written in universal terms and filed under the relevant specialist's `skills/` folder
-(the source trace is deleted afterwards). The specialists see these skills on their next run. The persona agents
-get them injected into their prompt, and the writer lists and loads them on demand.
+**Skill files** are Markdown with a name and description in the frontmatter, kept in a specialist's `skills/`
+folder. Only the content writer loads them: it lists them and reads them on demand.
 
 ### State, memory and observability
 

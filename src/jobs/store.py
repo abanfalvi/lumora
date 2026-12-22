@@ -66,6 +66,18 @@ def init_db() -> None:
                 active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             );
+            -- Every chat registered for the auditor's scheduled runs.
+            CREATE TABLE IF NOT EXISTS audits (
+                thread_id TEXT PRIMARY KEY,
+                chat_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                last_run_at TEXT
+            );
+            -- The last step of each specialist's thread that has been audited.
+            CREATE TABLE IF NOT EXISTS audit_progress (
+                agent_thread_id TEXT PRIMARY KEY,
+                audited_step INTEGER NOT NULL
+            );
             """
         )
     _initialized = True
@@ -153,12 +165,13 @@ def fail_running_jobs(error: str) -> list[int]:
 
 def undelivered_jobs(interrupted_error: str, max_attempts: int) -> list[int]:
     """Finished jobs the chat still hasn't heard about: video jobs, and any job
-    a worker restart cut off. Those already given up on are left alone."""
+    a worker restart cut off. Those already given up on are left alone. The
+    chat never hears about audits."""
     _ensure_init()
     with connect() as conn:
         rows = conn.execute(
             "SELECT id FROM jobs WHERE delivered = 0 AND attempts < ? AND status IN ('done', 'failed')"
-            " AND (kind = 'video_creator' OR error = ?) ORDER BY id",
+            " AND kind != 'audit' AND (kind = 'video_creator' OR error = ?) ORDER BY id",
             (max_attempts, interrupted_error),
         ).fetchall()
         return [row["id"] for row in rows]
@@ -217,6 +230,16 @@ def lease_holder(thread_id: str) -> str | None:
     with connect() as conn:
         row = conn.execute("SELECT holder FROM leases WHERE thread_id = ?", (thread_id,)).fetchone()
         return row["holder"] if row else None
+
+
+def live_leases() -> dict[str, str]:
+    """The holder of every lease that isn't abandoned, by thread."""
+    _ensure_init()
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT thread_id, holder FROM leases WHERE acquired_at > ?", (time.time() - LEASE_TTL_SECONDS,)
+        ).fetchall()
+        return {row["thread_id"]: row["holder"] for row in rows}
 
 
 # ---------- routines ----------
@@ -278,3 +301,66 @@ def due_routines(now: str) -> list[dict]:
 def advance_routine(routine_id: int, next_run_at: str) -> None:
     with connect() as conn:
         conn.execute("UPDATE routines SET next_run_at = ? WHERE id = ?", (next_run_at, routine_id))
+
+
+# ---------- audits ----------
+
+def register_audit(thread_id: str, chat_id: int) -> None:
+    """Schedule the chat for auditing. Does nothing if it already is."""
+    _ensure_init()
+    with connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO audits (thread_id, chat_id, created_at) VALUES (?, ?, ?)",
+            (thread_id, chat_id, _now()),
+        )
+
+
+def list_audits() -> list[dict]:
+    _ensure_init()
+    with connect() as conn:
+        return [dict(row) for row in conn.execute("SELECT * FROM audits ORDER BY created_at")]
+
+
+def set_audit_run(thread_id: str, started_at: str) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE audits SET last_run_at = ? WHERE thread_id = ?", (started_at, thread_id))
+
+
+def audit_failed_since(thread_id: str, since: str) -> bool:
+    _ensure_init()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM jobs WHERE kind = 'audit' AND status = 'failed' AND callback_thread = ? AND created_at > ?",
+            (thread_id, since),
+        ).fetchone()
+        return row is not None
+
+
+def audited_step(agent_thread_id: str) -> int:
+    """The last audited step, or -1: the step before a thread's first message."""
+    _ensure_init()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT audited_step FROM audit_progress WHERE agent_thread_id = ?", (agent_thread_id,)
+        ).fetchone()
+        return row["audited_step"] if row else -1
+
+
+def set_audited_step(agent_thread_id: str, step: int) -> None:
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO audit_progress (agent_thread_id, audited_step) VALUES (?, ?)"
+            " ON CONFLICT(agent_thread_id) DO UPDATE SET audited_step = excluded.audited_step",
+            (agent_thread_id, step),
+        )
+
+
+def delete_chat_audit(chat_id: int) -> None:
+    _ensure_init()
+    with connect() as conn:
+        conn.execute(
+            "DELETE FROM audit_progress WHERE agent_thread_id LIKE"
+            " (SELECT thread_id FROM audits WHERE chat_id = ?) || ':%'",
+            (chat_id,),
+        )
+        conn.execute("DELETE FROM audits WHERE chat_id = ?", (chat_id,))

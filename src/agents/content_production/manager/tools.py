@@ -11,8 +11,6 @@ from .state import ManagerState, HandOffContract
 from ..blocked import blocked_entries
 from ..specialists.content_strategist_agent.agent import content_strategist_agent
 from ..specialists.sm_writer_agent.agent import sm_content_writer_agent
-from ....auditor.agent import auditor_agent
-from ....auditor.tools import AgentTools
 
 _calendar_lock = threading.Lock()
 
@@ -106,38 +104,4 @@ class ManagerTools:
             "messages": [
                 ToolMessage(content=f"{content_id} has been set to POSTED", tool_call_id=runtime.tool_call_id)
             ],
-            # "active_step": "trace_auditing"
         })
-
-    @tool
-    @staticmethod
-    def call_auditor(runtime: ToolRuntime[None, ManagerState]):
-        "Call the auditor to analyse the traces took by the specialists agents"
-        runtime.stream_writer({"step": "call_auditor"})
-        all_traces = {}
-        for (name, agent) in [
-            ("content_strategist_agent", content_strategist_agent),
-            ("sm_content_writer_agent", sm_content_writer_agent),
-        ]:
-            agent_thread_id = f"{runtime.config["configurable"]["thread_id"]}:{name}"
-
-            traces = AgentTools.extract_learnable_traces(thread_id=agent_thread_id, agent=agent, active_agent=name)
-            result = auditor_agent.invoke({"messages": [("user", f"""
-                        Analyse the following traces from {name} by collecting the steps that were successully
-                        taken to solve the next part of the question AND should serve as a reinforcing
-                        example of how this question/issue should be solved.
-                        In addition, make sure to collect those steps where the agent had troubles/failed
-                        to successfully, or smoothly, solve the part of the question/issue at hand AND should
-                        serve as a learning trace of what should be avoided in the future.
-
-                        Traces collected for this run: {traces}
-
-                        Followingly, return back a summary of the traces you saved to the user.
-            """)],
-                "influencer_name": runtime.state.get("influencer_name"),
-                "department_name": "content_production",
-                "active_step": "save_traces"
-            })
-            all_traces[name] = result["messages"][-1].content
-
-        return all_traces

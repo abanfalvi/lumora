@@ -211,6 +211,12 @@ def touch_chat(chat_id: int, title: str | None = None) -> None:
             conn.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (_now(), chat_id))
 
 
+def last_chat_activity() -> str | None:
+    """When any chat was last updated, or None if there are no chats."""
+    with connect() as conn:
+        return conn.execute("SELECT MAX(updated_at) FROM chats").fetchone()[0]
+
+
 def delete_chat(chat_id: int) -> None:
     with connect() as conn:
         conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))

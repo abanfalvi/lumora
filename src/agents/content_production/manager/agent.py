@@ -16,7 +16,6 @@ from ....memory_store import shared_memory_store
 from .state import ManagerState
 from .tools import ManagerTools
 from .guardrails import (
-    make_apply_step_config,
     make_channel_guard,
     make_output_redactor,
     make_refuse_blocked_posts,
@@ -43,15 +42,6 @@ _LOCAL_TOOLS = [
     ManagerTools.read_content_calendar,
     ManagerTools.mark_posted,
 ]
-
-
-def build_step_config(publishing_tools):
-    """The per-step tool sets for one built agent. Per-agent, not module-level:
-    each influencer's agent carries its own publishing tools."""
-    return {
-        "content_creation": {"tools": [*_LOCAL_TOOLS, *publishing_tools]},
-        "trace_auditing": {"tools": [ManagerTools.call_auditor]},
-    }
 
 
 def _provider_and_credentials(resolved: ResolvedConnection | None):
@@ -100,25 +90,16 @@ async def build_content_manager_agent(
 ):
     provider, credentials = _provider_and_credentials(resolved)
     publishing_tools = await _load_publishing_tools(provider, credentials, _current_credentials(resolved))
-    step_config = build_step_config(publishing_tools)
     channel_guard = [make_channel_guard(resolved.channel_id, provider, publishing_tools)] if resolved else []
     agent = create_agent(
         model=content_manager_model,
-        tools=[
-            ManagerTools.call_content_strategist_agent,
-            ManagerTools.call_sm_content_writer_agent,
-            ManagerTools.read_content_calendar,
-            ManagerTools.call_auditor,
-            ManagerTools.mark_posted,
-            *publishing_tools,
-        ],
+        tools=[*_LOCAL_TOOLS, *publishing_tools],
         system_prompt=SYSTEM_PROMPT + _channel_note(resolved, provider),
         state_schema=ManagerState,
         name="content_manager",
         middleware=[
             TurnGuard(),
             prompt_link(SYSTEM_PROMPT_VERSION),
-            make_apply_step_config(step_config),
             verify_end,
             model_fallback,
             make_refuse_blocked_posts(provider.read_only_tool_names()),

@@ -19,8 +19,6 @@ from .utils import checkpointer, llm_structured_retry_loop
 from .workflow_state import PersonaWorkflowState
 from ..persona_summaries import summarize_persona
 from ...models import ROUTER_MODEL, chat_model, fallback_models, model_for
-from ...auditor.tools import AgentTools
-from ...auditor.agent import auditor_agent
 from ...memory_store import shared_memory_store
 from ...tracing import track
 from ...usage import tracked_call
@@ -202,36 +200,6 @@ def call_review_router_node(state: PersonaWorkflowState) -> Command:
         goto=[_PROFILE_NODE[profile] for profile in profiles],
     )
 
-def lessons_learned_node(state: PersonaWorkflowState, *, store: BaseStore, config: RunnableConfig) -> dict:
-    get_stream_writer()({"step": "auditor_agent"})
-    all_traces = {}
-    for (name, agent) in [
-        ("character_design_agent", character_design_agent),
-        ("personality_agent", personality_agent),
-        ("backstory_agent", backstory_agent),
-    ]:
-        agent_thread_id = f"{config['configurable']['thread_id']}:{name}"
-        traces = AgentTools.extract_learnable_traces(thread_id=agent_thread_id, agent=agent, active_agent=name)
-        result = auditor_agent.invoke({"messages": [("user", f"""
-                    Analyse the following traces from {name} by collecting the steps that were successully
-                    taken to solve the next part of the question AND should serve as a reinforcing
-                    example of how this question/issue should be solved. 
-                    In addition, make sure to collect those steps where the agent had troubles/failed
-                    to successfully, or smoothly, solve the part of the question/issue at hand AND should
-                    serve as a learning trace of what should be avoided in the future. 
-        
-                    Traces collected for this run: {traces}
-
-                    Followingly, return back a summary of the traces you saved to the user.
-        """)],
-            "influencer_name": state.get("influencer_name"),
-            "department_name": "persona_identity",
-            "active_step": "save_traces"
-        })
-        all_traces[name] = result["messages"][-1].content
-
-    return {"lessons_learned": all_traces}
-
 def after_character_design(state: PersonaWorkflowState) -> list[str]:
     rejections = state.get("rejections")
     if not rejections:  # the first draft
@@ -247,7 +215,6 @@ builder.add_node("summarise_persona_profile", summarise_persona_profile_node)
 builder.add_node("human_review", human_review_node)
 builder.add_node("call_review_router", call_review_router_node, metadata={"lc_agent_name": "persona_workflow"})
 builder.add_node("gen_image_samples", gen_image_node, metadata={"lc_agent_name": "persona_workflow"})
-builder.add_node("lessons_learned_path", lessons_learned_node)
 
 builder.add_edge(START, "call_character_design_agent")
 builder.add_conditional_edges(
@@ -264,7 +231,6 @@ builder.add_conditional_edges(
     "human_review", 
     lambda state: END if state["status"] == "approved" else "call_review_router",
     )
-# builder.add_edge("lessons_learned_path", END)
 
 persona_gen_graph = builder.compile(checkpointer, store=shared_memory_store)
 

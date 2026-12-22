@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from src.agents.content_production.manager import ManagerTools
-from src.agents.content_production.manager.agent import build_step_config
+from src.agents.content_production.manager.agent import _LOCAL_TOOLS
 
 
 class _FakeRuntime:
@@ -62,8 +62,8 @@ def test_mark_posted_unknown_id_leaves_calendar_unchanged(tmp_path, monkeypatch)
     assert updated["2026-09-01"][0]["status"] == "PLANNED"
 
 
-def test_mark_posted_is_wired_into_the_content_creation_step():
+def test_mark_posted_is_one_of_the_managers_tools():
     """Regression guard: the manager's system prompt tells it to call
     mark_posted right after the writer agent finishes, which only works if
-    the tool is actually reachable in that step's tool set."""
-    assert ManagerTools.mark_posted in build_step_config([])["content_creation"]["tools"]
+    the manager actually has the tool."""
+    assert ManagerTools.mark_posted in _LOCAL_TOOLS
