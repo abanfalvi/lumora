@@ -87,11 +87,28 @@ def credentials_from_token(token: dict, client_id: str, capability: AuthCapabili
     }
 
 
+class ReconnectNeeded(RuntimeError):
+    """The sign-in is dead: only the user signing in again can fix it."""
+
+
+# RFC 6749 token errors that retrying can't fix.
+_DEAD_GRANT_ERRORS = {"invalid_grant", "invalid_client", "unauthorized_client"}
+
+
+def _is_dead_grant(response: httpx.Response) -> bool:
+    if response.status_code not in (400, 401):
+        return False
+    try:
+        return response.json().get("error") in _DEAD_GRANT_ERRORS
+    except (ValueError, AttributeError):
+        return False
+
+
 async def refresh_if_expired(credentials: dict) -> tuple[dict, bool]:
     """(credentials, changed): refresh the access token when it has expired.
 
-    Without a refresh token there is nothing to do — the connection will
-    need the user to go through OAuth again.
+    Without a refresh token there is nothing to do. Raises ReconnectNeeded
+    when the provider rejects the refresh token or the client for good.
     """
     if credentials.get("expires_at", 0) > time.time() + 60 or not credentials.get("refresh_token"):
         return credentials, False
@@ -104,6 +121,8 @@ async def refresh_if_expired(credentials: dict) -> tuple[dict, bool]:
                 "client_id": credentials["client_id"],
             },
         )
+        if _is_dead_grant(response):
+            raise ReconnectNeeded("The provider rejected the saved sign-in.")
         response.raise_for_status()
         token = response.json()
     return (
@@ -127,6 +146,7 @@ class PendingFlow:
     client_id: str
     code_verifier: str
     redirect_uri: str
+    connection_id: int | None = None  # set when signing in again to an existing connection
 
 
 class OAuthBroker:
@@ -137,7 +157,9 @@ class OAuthBroker:
         self.callback_url = callback_url
         self._pending: dict[str, PendingFlow] = {}
 
-    async def start(self, provider: SchedulingProvider, label: str) -> str:
+    async def start(
+        self, provider: SchedulingProvider, label: str, connection_id: int | None = None
+    ) -> str:
         """Register the client and return the URL to send the user to."""
         capability = await provider.discover_auth()
         if capability.kind != "oauth" or not capability.registration_endpoint:
@@ -152,19 +174,16 @@ class OAuthBroker:
             client_id=registration["client_id"],
             code_verifier=verifier,
             redirect_uri=self.callback_url,
+            connection_id=connection_id,
         )
         return build_authorize_url(capability, registration["client_id"], self.callback_url, state, challenge)
 
-    async def complete(self, state: str, code: str) -> tuple[str, str, dict]:
-        """Exchange the code for tokens. Returns (provider, label, credentials)."""
+    async def complete(self, state: str, code: str) -> tuple[PendingFlow, dict]:
+        """Exchange the code for tokens. Returns (the finished flow, credentials)."""
         pending = self._pending.pop(state, None)
         if pending is None:
             raise RuntimeError("Unknown or expired OAuth state; start the connection again.")
         token = await exchange_code(
             pending.capability, pending.client_id, pending.redirect_uri, code, pending.code_verifier
         )
-        return (
-            pending.provider,
-            pending.label,
-            credentials_from_token(token, pending.client_id, pending.capability),
-        )
+        return pending, credentials_from_token(token, pending.client_id, pending.capability)

@@ -123,6 +123,7 @@ export interface ProviderOption {
   transport: string;
   connected: boolean;
   connection_count: number;
+  reconnect_count: number;
   auth: {
     kind: "oauth" | "api_key";
     /** Where to register an app for this provider, when it publishes one. */
@@ -138,7 +139,6 @@ export interface ProviderDetail extends ProviderOption {
 
 export interface ToolInfo {
   name: string;
-  description: string;
 }
 
 /** A saved publishing connection. Credentials are never returned. */
@@ -149,6 +149,7 @@ export interface ConnectionInfo {
   auth_type: string;
   created_at: string;
   updated_at: string;
+  needs_reconnect: boolean;
 }
 
 export interface ChannelInfo {

@@ -90,8 +90,8 @@ export const api = {
     request<{ ok: boolean; error: string | null }>("/api/connectors/connections/test", json({ provider, credentials })),
   deleteConnection: (id: number) => request<void>(`/api/connectors/connections/${id}`, { method: "DELETE" }),
   listChannels: (connectionId: number) => request<ChannelInfo[]>(`/api/connectors/connections/${connectionId}/channels`),
-  oauthStart: (provider: string, label: string) =>
-    request<{ url: string }>(`/api/connectors/providers/${provider}/oauth/start?label=${encodeURIComponent(label)}`),
+  oauthStart: (provider: string, label: string, connectionId?: number) =>
+    request<{ url: string }>(`/api/connectors/providers/${provider}/oauth/start?label=${encodeURIComponent(label)}${connectionId === undefined ? "" : `&connection_id=${connectionId}`}`),
   getChannelMapping: (influencerId: number) =>
     request<{ mapping: ChannelMapping | null }>(`/api/connectors/influencers/${influencerId}/channel`),
   setChannelMapping: (influencerId: number, connectionId: number, channelId: string, channelName: string) =>

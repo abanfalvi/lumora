@@ -72,6 +72,8 @@ def test_refresh_without_refresh_token_leaves_expired_token_alone():
 
 
 class _FakeResponse:
+    status_code = 200
+
     def __init__(self, payload):
         self._payload = payload
 
@@ -159,8 +161,8 @@ def test_broker_complete_exchanges_the_code(monkeypatch):
     url = run(broker.start(_FakeProvider(), "main"))
     state = url.split("state=")[1].split("&")[0]
 
-    provider, label, credentials = run(broker.complete(state, "the-code"))
-    assert (provider, label) == ("fake", "main")
+    flow, credentials = run(broker.complete(state, "the-code"))
+    assert (flow.provider, flow.label, flow.connection_id) == ("fake", "main", None)
     assert credentials["access_token"] == "tok"
 
     # The state is single-use.

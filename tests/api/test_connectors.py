@@ -1,7 +1,9 @@
 """The connectors API: providers, connections, channels, mappings — with the
 network and the real database stubbed out."""
+import asyncio
 import sqlite3
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -11,6 +13,8 @@ from src.api.main import app
 from src.connectors.base import AuthCapability, AuthField, Channel
 from src.connectors.buffer import BufferProvider
 from src.connectors.crypto import generate_key
+from src.connectors.oauth import PendingFlow, ReconnectNeeded
+from src.connectors.resolve import fresh_credentials
 
 API_KEY_CAPABILITY = AuthCapability(
     kind="api_key", fields=(AuthField(key="api_key", label="Buffer API key"),)
@@ -309,7 +313,7 @@ def test_an_unreachable_auth_probe_is_not_remembered(monkeypatch):
 ])
 def test_oauth_callback_returns_to_the_frontend(client, monkeypatch, frontend_url, location):
     async def complete(self, state, code):
-        return "buffer", "main", {"access_token": "tok"}
+        return PendingFlow("buffer", "main", API_KEY_CAPABILITY, "c", "v", "cb"), {"access_token": "tok"}
 
     monkeypatch.setattr(connectors_module.OAuthBroker, "complete", complete)
     monkeypatch.setenv("FRONTEND_URL", frontend_url)
@@ -321,3 +325,103 @@ def test_oauth_callback_returns_to_the_frontend(client, monkeypatch, frontend_ur
     assert response.status_code == 307
     assert response.headers["location"] == location
     assert len(client.get("/api/connectors/connections").json()) == 1
+
+
+def _expired_oauth_connection():
+    return db.create_connection(
+        "buffer",
+        "main",
+        "oauth",
+        {"access_token": "old", "refresh_token": "ref", "expires_at": 0,
+         "client_id": "c", "token_endpoint": "https://auth.example.com/token"},
+    )
+
+
+def _token_endpoint_answers(monkeypatch, status, body):
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def post(self, url, **kwargs):
+            return httpx.Response(status, json=body, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("src.connectors.oauth.httpx.AsyncClient", Client)
+
+
+def test_a_rejected_refresh_token_marks_the_connection(client, monkeypatch):
+    connection = _expired_oauth_connection()
+    _token_endpoint_answers(monkeypatch, 400, {"error": "invalid_grant"})
+
+    response = client.get(f"/api/connectors/connections/{connection['id']}/channels")
+
+    assert response.status_code == 409
+    assert "Reconnect needed" in response.json()["detail"]
+    assert db.get_connection(connection["id"])["needs_reconnect"] is True
+    [buffer] = client.get("/api/connectors/providers").json()
+    assert buffer["reconnect_count"] == 1
+    assert client.get("/api/connectors/providers/buffer/tools").status_code == 409
+
+
+def test_a_server_error_does_not_mark_the_connection(client, monkeypatch):
+    connection = _expired_oauth_connection()
+    _token_endpoint_answers(monkeypatch, 503, {"error": "temporarily_unavailable"})
+
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(fresh_credentials(connection["id"]))
+
+    assert db.get_connection(connection["id"])["needs_reconnect"] is False
+
+
+def test_an_expired_token_without_a_refresh_token_needs_reconnecting(client):
+    connection = db.create_connection("buffer", "main", "oauth", {"access_token": "old", "expires_at": 0})
+
+    with pytest.raises(ReconnectNeeded):
+        asyncio.run(fresh_credentials(connection["id"]))
+
+    assert db.get_connection(connection["id"])["needs_reconnect"] is True
+
+
+def test_reconnecting_keeps_the_connection_and_clears_the_mark(client, monkeypatch):
+    connection = _expired_oauth_connection()
+    db.mark_needs_reconnect(connection["id"])
+
+    class Broker:
+        async def complete(self, state, code):
+            flow = PendingFlow("buffer", "main", API_KEY_CAPABILITY, "c", "v", "cb", connection["id"])
+            return flow, {"access_token": "new", "expires_at": 2**40}
+
+    monkeypatch.setattr(connectors_module, "_broker_for", lambda request: Broker())
+
+    response = client.get("/api/connectors/oauth/callback?code=x&state=y", follow_redirects=False)
+
+    assert response.status_code == 307
+    [saved] = db.list_connections()
+    assert saved["id"] == connection["id"] and saved["needs_reconnect"] is False
+    assert db.get_connection_credentials(connection["id"])["access_token"] == "new"
+
+
+def test_oauth_start_refuses_an_unknown_connection(client):
+    response = client.get("/api/connectors/providers/buffer/oauth/start?connection_id=999")
+    assert response.status_code == 404
+
+
+def test_older_databases_gain_the_reconnect_column(tmp_path, monkeypatch):
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE connections (id INTEGER PRIMARY KEY, provider TEXT, label TEXT,"
+            " auth_type TEXT, credentials TEXT, created_at TEXT, updated_at TEXT)"
+        )
+        conn.execute("INSERT INTO connections VALUES (1, 'buffer', '', 'api_key', 'x', 'a', 'a')")
+    monkeypatch.setattr(db, "DB_PATH", path)
+
+    db.init_db()
+    db.init_db()
+
+    assert db.get_connection(1)["needs_reconnect"] is False

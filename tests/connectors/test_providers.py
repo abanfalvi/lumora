@@ -165,6 +165,32 @@ def test_list_channels_reads_every_organization(monkeypatch, wrap):
     ]
 
 
+def test_list_channels_reads_replies_that_come_in_two_parts(monkeypatch):
+    """The shape Buffer sends: the data, then a second part with something else."""
+    note = {"note": "more about this reply"}
+
+    @tool
+    def get_account() -> list:
+        "The signed-in account."
+        return _blocks({"accountId": "acc", "organizations": [{"organizationId": "org-1"}]}, note)
+
+    @tool
+    def list_channels(organizationId: str) -> list:
+        "The organization's channels."
+        channels = [
+            {"id": f"{organizationId}-{n}", "name": n, "service": "instagram"} for n in ("zoe", "max")
+        ]
+        return _blocks(channels, note)
+
+    monkeypatch.setattr(
+        BufferProvider, "get_tools", lambda self, credentials: _async_tools([get_account, list_channels])
+    )
+    assert run(BufferProvider().list_channels({"api_key": "k"})) == [
+        Channel(id="org-1-zoe", name="zoe", service="instagram"),
+        Channel(id="org-1-max", name="max", service="instagram"),
+    ]
+
+
 def test_list_channels_never_invents_a_channel(monkeypatch):
     @tool
     def list_channels() -> list:

@@ -123,11 +123,14 @@ function ConnectorCard({ provider }: { provider: ProviderOption }) {
     <button
       className="connector-card"
       onClick={() => navigate({ view: "connector", name: provider.name })}
-      aria-label={`${provider.display_name}${provider.connected ? " (connected)" : ""}`}
+      aria-label={`${provider.display_name}${provider.connected ? " (connected)" : ""}${provider.reconnect_count ? ", reconnect needed" : ""}`}
     >
       <ConnectorIcon provider={provider} className="connector-card-icon" />
       <span className="connector-card-text">
-        <span className="connector-card-name">{provider.display_name}</span>
+        <span className="connector-card-name">
+          {provider.display_name}
+          {provider.reconnect_count > 0 && <span className="badge warn">Reconnect needed</span>}
+        </span>
         <span className="connector-card-desc">{provider.description || "No description provided"}</span>
       </span>
       {provider.connected ? (

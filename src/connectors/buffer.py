@@ -37,8 +37,13 @@ def _payload(raw: Any) -> Any:
 
 def _records(payload: Any, *keys: str) -> list[dict]:
     """The list of records in a payload: the payload itself, or the list under
-    one of `keys`, however deep it is nested."""
+    one of `keys`, however deep it is nested. A reply can come in several parts
+    (the data, then a remark about it), so a list is searched part by part
+    before its own items are taken as the records."""
     if isinstance(payload, list):
+        for part in sorted(payload, key=lambda p: not isinstance(p, list)):  # lists first
+            if isinstance(part, (list, dict)) and (found := _records(part, *keys)):
+                return found
         return [item for item in payload if isinstance(item, dict)]
     if isinstance(payload, dict):
         for key in keys:
@@ -100,10 +105,22 @@ class BufferProvider(SchedulingProvider):
     MCP_URL = "https://mcp.buffer.com/mcp"
     AUTH_METADATA_URL = "https://auth.buffer.com/.well-known/oauth-authorization-server"
     # Buffer's MCP server exposes raw schema tools we don't want the agent near.
-    NOT_ALLOWED_TOOLS = ("introspect_schema", "execute_query", "execute_mutation")
+    NOT_ALLOWED_TOOLS = (
+        "introspect_schema", 
+        "execute_query", 
+        "execute_mutation",
+        "list_ideas",
+        "list_idea_groups",
+        "create_idea",
+        "list_tags",
+        "get_tag",
+        "create_tag",
+        "update_tag",
+        "delete_tag",
+    )
     SCOPES = (
         "offline_access", "posts:read", "posts:write", "account:read",
-        "channels:write", "assets:read", "assets:write", "ideas:read", "ideas:write",
+        "channels:write", "assets:read", "assets:write",
     )
     # Read-only tools known by name; the guardrails treat every other provider
     # tool as publishing-capable until proven otherwise.
@@ -205,7 +222,8 @@ class BufferProvider(SchedulingProvider):
             return [{}]
         account = next((t for t in tools if t.name == "get_account"), None)
         payload = _payload(await account.ainvoke({})) if account else None
-        organizations = [o["id"] for o in _records(payload, "organizations") if o.get("id")]
+        records = _records(payload, "organizations")
+        organizations = [i for o in records if (i := o.get("organizationId") or o.get("id"))]
         if not organizations:
             raise RuntimeError("Couldn't read the account's Buffer organizations; enter the channel id manually.")
         return [{"organizationId": organization} for organization in organizations]

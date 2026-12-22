@@ -26,6 +26,8 @@ export function ConnectorDetailView({ name }: { name: string }) {
       } catch (err) {
         setTools(null);
         setToolsError((err as Error).message);
+        // Listing tools is what finds out a sign-in died, so read the status again.
+        setProvider(await api.getProvider(name));
       }
     } catch (err) {
       setError((err as Error).message);
@@ -119,7 +121,6 @@ export function ConnectorDetailView({ name }: { name: string }) {
             {tools.map((tool) => (
               <li key={tool.name}>
                 <span className="tool-name">{tool.name}</span>
-                {tool.description && <span className="muted small">{tool.description}</span>}
               </li>
             ))}
           </ul>
@@ -137,7 +138,7 @@ export function ConnectorDetailView({ name }: { name: string }) {
                 key={influencer.id}
                 influencer={influencer}
                 connections={provider.connections}
-                onError={setError}
+                onChanged={load}
               />
             ))}
           </ul>
@@ -276,7 +277,19 @@ function ConnectionRow({
     } catch (err) {
       // 422 with a detail message when the provider exposes no channel listing.
       setChannelsError((err as Error).message);
+      await onChanged(); // the sign-in may just have been found dead
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const reconnect = async () => {
+    setBusy(true);
+    try {
+      const { url } = await api.oauthStart(connection.provider, connection.label, connection.id);
+      window.location.assign(url);
+    } catch (err) {
+      onError((err as Error).message);
       setBusy(false);
     }
   };
@@ -297,7 +310,10 @@ function ConnectionRow({
   return (
     <li className="row model-row">
       <div className="model-row-text">
-        <span className="row-title">{connection.label || connection.provider}</span>
+        <span className="row-title">
+          {connection.label || connection.provider}
+          {connection.needs_reconnect && <span className="badge warn">Reconnect needed</span>}
+        </span>
         <span className="row-meta">
           {connection.provider} · {connection.auth_type} · added {new Date(connection.created_at).toLocaleString()}
         </span>
@@ -317,6 +333,11 @@ function ConnectionRow({
         )}
       </div>
       <div className="form-actions">
+        {connection.needs_reconnect && (
+          <button className="button primary" onClick={() => void reconnect()} disabled={busy}>
+            <RefreshCw size={16} /> Reconnect
+          </button>
+        )}
         <button
           className="button ghost"
           onClick={() => void toggleChannels()}
@@ -336,11 +357,11 @@ function ConnectionRow({
 function InfluencerChannelRow({
   influencer,
   connections,
-  onError,
+  onChanged,
 }: {
   influencer: Influencer;
   connections: ConnectionInfo[];
-  onError: (message: string) => void;
+  onChanged: () => Promise<void>;
 }) {
   const [mapping, setMapping] = useState<ChannelMapping | null>(null);
   const [connectionId, setConnectionId] = useState("");
@@ -348,15 +369,21 @@ function InfluencerChannelRow({
   const [channelId, setChannelId] = useState("");
   const [manualId, setManualId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
+  // The form shows what is saved, so a save stays visible and survives a reload.
   const loadMapping = useCallback(async () => {
     try {
-      const result = await api.getChannelMapping(influencer.id);
-      setMapping(result.mapping);
+      const { mapping: current } = await api.getChannelMapping(influencer.id);
+      setMapping(current);
+      setConnectionId(current ? String(current.connection_id) : "");
+      setChannelId(current?.channel_id ?? "");
+      setManualId("");
     } catch (err) {
-      onError((err as Error).message);
+      setError((err as Error).message);
     }
-  }, [influencer.id, onError]);
+  }, [influencer.id]);
 
   useEffect(() => {
     void loadMapping();
@@ -365,17 +392,21 @@ function InfluencerChannelRow({
   const pickConnection = (value: string) => {
     setConnectionId(value);
     setChannels([]);
-    setChannelId("");
+    setChannelId(value === String(mapping?.connection_id) ? (mapping?.channel_id ?? "") : "");
+    setManualId("");
+    setSaved(false);
+    setError(null);
   };
 
   const loadChannels = async () => {
     if (!connectionId) return;
     setBusy(true);
+    setError(null);
     try {
       setChannels(await api.listChannels(Number(connectionId)));
-      setChannelId("");
     } catch (err) {
-      onError((err as Error).message);
+      setError((err as Error).message);
+      await onChanged(); // the sign-in may just have been found dead
     } finally {
       setBusy(false);
     }
@@ -386,13 +417,13 @@ function InfluencerChannelRow({
     if (!connectionId || !id) return;
     const channel = channels.find((c) => c.id === id);
     setBusy(true);
+    setError(null);
     try {
       await api.setChannelMapping(influencer.id, Number(connectionId), id, channel?.name ?? id);
-      setChannelId("");
-      setManualId("");
       await loadMapping();
+      setSaved(true);
     } catch (err) {
-      onError((err as Error).message);
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -400,22 +431,34 @@ function InfluencerChannelRow({
 
   const clear = async () => {
     setBusy(true);
+    setSaved(false);
+    setError(null);
     try {
       await api.deleteChannelMapping(influencer.id);
       await loadMapping();
     } catch (err) {
-      onError((err as Error).message);
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
   const chosenId = channelId || manualId.trim();
+  const unchanged = connectionId === String(mapping?.connection_id) && chosenId === mapping?.channel_id;
+  const options = channels.map((c) => ({ value: c.id, label: `${c.name} (${c.service})` }));
+  // The saved channel is offered even before the channels are loaded.
+  if (mapping && connectionId === String(mapping.connection_id) && !channels.some((c) => c.id === mapping.channel_id)) {
+    options.unshift({ value: mapping.channel_id, label: mapping.channel_name });
+  }
+  const dead = connections.some((c) => c.id === mapping?.connection_id && c.needs_reconnect);
 
   return (
     <li className="row model-row">
       <div className="model-row-text">
-        <span className="row-title">{influencer.name}</span>
+        <span className="row-title">
+          {influencer.name}
+          {dead && <span className="badge warn">Reconnect needed</span>}
+        </span>
         <span className="row-meta">
           {mapping ? `${mapping.channel_name} · ${mapping.label || mapping.provider}` : "no channel of its own: publishes through the default BUFFER_API_KEY account, if one is set"}
         </span>
@@ -432,27 +475,34 @@ function InfluencerChannelRow({
           </button>
           <Dropdown
             value={channelId}
-            onChange={setChannelId}
+            onChange={(value) => {
+              setChannelId(value);
+              setManualId("");
+              setSaved(false);
+            }}
             aria-label={`Channel for ${influencer.name}`}
             placeholder="Choose a channel"
-            options={channels.map((c) => ({ value: c.id, label: `${c.name} (${c.service})` }))}
+            options={options}
           />
           <input
             value={manualId}
             onChange={(e) => {
               setManualId(e.target.value);
               setChannelId("");
+              setSaved(false);
             }}
             placeholder="or paste a channel id"
             aria-label={`Manual channel id for ${influencer.name}`}
           />
-          <button className="button primary" onClick={() => void save()} disabled={busy || !connectionId || !chosenId}>
+          <button className="button primary" onClick={() => void save()} disabled={busy || !connectionId || !chosenId || unchanged}>
             Save
           </button>
           <button className="button ghost danger" onClick={() => void clear()} disabled={busy || !mapping}>
             Clear
           </button>
         </div>
+        {saved && <p className="hint" role="status">Saved.</p>}
+        {error && <p className="error-text">{error}</p>}
       </div>
     </li>
   );

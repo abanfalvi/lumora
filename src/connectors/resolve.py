@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass
 from typing import Any
 
-from .oauth import refresh_if_expired
+from .oauth import ReconnectNeeded, refresh_if_expired
 
 
 @dataclass(frozen=True)
@@ -27,19 +28,46 @@ async def fresh_credentials(connection_id: int) -> tuple[dict[str, Any], str] | 
     """The connection's credentials and the `updated_at` they belong to, or
     None when the connection doesn't exist. An expired OAuth token is refreshed
     and persisted first.
+
+    Raises ReconnectNeeded, and records it on the connection, when the sign-in
+    is dead.
     """
     from ..api import db
 
     async with _refresh_locks.setdefault(connection_id, asyncio.Lock()):
         # Read under the lock: whoever held it before may have just refreshed them.
-        credentials = db.get_connection_credentials(connection_id)
-        if credentials is None:
+        found = db.get_connection_with_credentials(connection_id)
+        if found is None:
             return None
-        credentials, changed = await refresh_if_expired(credentials)
+        connection, credentials = found
+        if connection["needs_reconnect"]:
+            raise _reconnect_needed(connection)
+        try:
+            credentials, changed = await refresh_if_expired(credentials)
+            # API keys carry no expiry, so only a spent OAuth token lands here.
+            expires_at = credentials.get("expires_at")
+            if expires_at is not None and expires_at <= time.time() and not credentials.get("refresh_token"):
+                raise ReconnectNeeded("The saved sign-in expired.")
+        except ReconnectNeeded:
+            db.mark_needs_reconnect(connection_id)
+            raise _reconnect_needed(connection) from None
         if changed:
             db.update_connection_credentials(connection_id, credentials)
-        connection = db.get_connection(connection_id)
+            connection = db.get_connection(connection_id)  # for the new updated_at
         return (credentials, connection["updated_at"]) if connection else None
+
+
+def _reconnect_needed(connection: dict[str, Any]) -> ReconnectNeeded:
+    name = connection["label"] or connection["provider"]
+    return ReconnectNeeded(f"Reconnect needed: sign in again to the connection '{name}' under Connectors.")
+
+
+async def replace_credentials(connection_id: int, credentials: dict[str, Any]) -> None:
+    """Save a new sign-in, without a refresh in flight overwriting it."""
+    from ..api import db
+
+    async with _refresh_locks.setdefault(connection_id, asyncio.Lock()):
+        db.update_connection_credentials(connection_id, credentials)
 
 
 async def resolve_for_influencer(slug: str | None) -> ResolvedConnection | None:

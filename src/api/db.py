@@ -65,7 +65,8 @@ def init_db() -> None:
                 auth_type TEXT NOT NULL,
                 credentials TEXT NOT NULL,  -- encrypted JSON, see src/connectors/crypto.py
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                needs_reconnect INTEGER NOT NULL DEFAULT 0  -- the provider no longer accepts the sign-in
             );
             -- Which channel of which connection each influencer publishes through.
             CREATE TABLE IF NOT EXISTS channel_mappings (
@@ -78,12 +79,16 @@ def init_db() -> None:
             );
             """
         )
-        # Added to databases from before scheduled tasks. The app and the worker may both get here at once.
-        try:
-            conn.execute("ALTER TABLE chats ADD COLUMN routine_id INTEGER")
-        except sqlite3.OperationalError as error:
-            if "duplicate column" not in str(error):
-                raise
+        # Columns added after a table first shipped. The app and the worker may both get here at once.
+        for statement in (
+            "ALTER TABLE chats ADD COLUMN routine_id INTEGER",
+            "ALTER TABLE connections ADD COLUMN needs_reconnect INTEGER NOT NULL DEFAULT 0",
+        ):
+            try:
+                conn.execute(statement)
+            except sqlite3.OperationalError as error:
+                if "duplicate column" not in str(error):
+                    raise
 
 
 def _blurb(slug: str | None) -> str:
@@ -327,7 +332,8 @@ def close_unfinished_turns(message: str) -> None:
 # this module stays light (src.connectors pulls in the MCP client stack).
 
 def _connection_dict(row: sqlite3.Row) -> dict:
-    return {key: row[key] for key in ("id", "provider", "label", "auth_type", "created_at", "updated_at")}
+    keys = ("id", "provider", "label", "auth_type", "created_at", "updated_at")
+    return {**{key: row[key] for key in keys}, "needs_reconnect": bool(row["needs_reconnect"])}
 
 
 def create_connection(provider: str, label: str, auth_type: str, credentials: dict) -> dict:
@@ -365,15 +371,29 @@ def get_connection_credentials(connection_id: int) -> dict | None:
     return decrypt_credentials(row["credentials"]) if row else None
 
 
+def get_connection_with_credentials(connection_id: int) -> tuple[dict, dict] | None:
+    """The connection and its decrypted credentials, read together. Server-side use only."""
+    from ..connectors.crypto import decrypt_credentials
+
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM connections WHERE id = ?", (connection_id,)).fetchone()
+    return (_connection_dict(row), decrypt_credentials(row["credentials"])) if row else None
+
+
 def update_connection_credentials(connection_id: int, credentials: dict) -> None:
-    """Persist rotated credentials (e.g. a refreshed OAuth token)."""
+    """Persist working credentials: a refreshed OAuth token, or a new sign-in."""
     from ..connectors.crypto import encrypt_credentials
 
     with connect() as conn:
         conn.execute(
-            "UPDATE connections SET credentials = ?, updated_at = ? WHERE id = ?",
+            "UPDATE connections SET credentials = ?, updated_at = ?, needs_reconnect = 0 WHERE id = ?",
             (encrypt_credentials(credentials), _now(), connection_id),
         )
+
+
+def mark_needs_reconnect(connection_id: int) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE connections SET needs_reconnect = 1 WHERE id = ?", (connection_id,))
 
 
 def connection_users(connection_id: int) -> list[str]:

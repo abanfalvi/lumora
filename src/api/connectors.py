@@ -14,8 +14,8 @@ from pydantic import BaseModel, Field
 
 from ..connectors import get_provider, list_providers
 from ..connectors.base import AuthCapability
-from ..connectors.oauth import OAuthBroker
-from ..connectors.resolve import fresh_credentials
+from ..connectors.oauth import OAuthBroker, ReconnectNeeded
+from ..connectors.resolve import fresh_credentials, replace_credentials
 from . import db
 
 router = APIRouter(prefix="/api/connectors")
@@ -59,6 +59,13 @@ def _provider_or_404(provider_name: str):
         raise HTTPException(404, str(exc)) from None
 
 
+async def _fresh_or_409(connection_id: int):
+    try:
+        return await fresh_credentials(connection_id)
+    except ReconnectNeeded as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 # ---------- providers ----------
 
 def _provider_option(provider, capability: AuthCapability, connections: list[dict]) -> dict:
@@ -71,6 +78,7 @@ def _provider_option(provider, capability: AuthCapability, connections: list[dic
         "transport": provider.transport,
         "connected": bool(mine),
         "connection_count": len(mine),
+        "reconnect_count": sum(c["needs_reconnect"] for c in mine),
         "auth": {
             "kind": capability.kind,
             "registration": capability.registration,
@@ -106,12 +114,11 @@ async def list_provider_tools(provider_name: str):
     """The tools this provider's most recent connection exposes. Empty when
     nothing is connected — the UI shows a 'connect to use tools' state."""
     provider = _provider_or_404(provider_name)
-    connection = next(
-        (c for c in db.list_connections() if c["provider"] == provider_name), None
-    )
-    if connection is None:
+    mine = [c for c in db.list_connections() if c["provider"] == provider_name]
+    if not mine:
         return []
-    fresh = await fresh_credentials(connection["id"])
+    connection = next((c for c in mine if not c["needs_reconnect"]), mine[0])
+    fresh = await _fresh_or_409(connection["id"])
     if fresh is None:
         return []
     credentials, _ = fresh
@@ -120,7 +127,7 @@ async def list_provider_tools(provider_name: str):
     except Exception as exc:
         raise HTTPException(502, f"Couldn't list tools: {exc}") from None
     return [
-        {"name": t.name, "description": getattr(t, "description", "") or ""}
+        {"name": t.name}
         for t in tools
     ]
 
@@ -181,7 +188,7 @@ async def list_channels(connection_id: int):
     if connection is None:
         raise HTTPException(404, "Connection not found")
     provider = _provider_or_404(connection["provider"])
-    fresh = await fresh_credentials(connection_id)
+    fresh = await _fresh_or_409(connection_id)
     if fresh is None:  # deleted in the meantime
         raise HTTPException(404, "Connection not found")
     credentials, _ = fresh
@@ -197,10 +204,18 @@ async def list_channels(connection_id: int):
 # ---------- OAuth ----------
 
 @router.get("/providers/{provider_name}/oauth/start")
-async def oauth_start(provider_name: str, request: Request, label: str = ""):
+async def oauth_start(
+    provider_name: str, request: Request, label: str = "", connection_id: int | None = None
+):
+    """Start signing in. With `connection_id`, the result replaces that
+    connection's sign-in, so its channel mappings stay."""
     provider = _provider_or_404(provider_name)
+    if connection_id is not None:
+        connection = db.get_connection(connection_id)
+        if connection is None or connection["provider"] != provider_name:
+            raise HTTPException(404, "Connection not found")
     try:
-        url = await _broker_for(request).start(provider, label.strip())
+        url = await _broker_for(request).start(provider, label.strip(), connection_id)
     except Exception as exc:
         raise HTTPException(502, f"Couldn't start OAuth with {provider.display_name}: {exc}") from None
     return {"url": url}
@@ -222,11 +237,16 @@ async def oauth_callback(request: Request, code: str = "", state: str = "", erro
     if error:
         raise HTTPException(400, f"OAuth failed: {error}")
     try:
-        provider_name, label, credentials = await _broker_for(request).complete(state, code)
+        flow, credentials = await _broker_for(request).complete(state, code)
     except Exception as exc:
         raise HTTPException(400, str(exc)) from None
-    db.create_connection(provider_name, label, "oauth", credentials)
-    return RedirectResponse(f"{_frontend_url()}/#/connectors/{provider_name}")
+    if flow.connection_id is None:
+        db.create_connection(flow.provider, flow.label, "oauth", credentials)
+    elif db.get_connection(flow.connection_id) is None:
+        raise HTTPException(404, "That connection was deleted while you were signing in.")
+    else:
+        await replace_credentials(flow.connection_id, credentials)
+    return RedirectResponse(f"{_frontend_url()}/#/connectors/{flow.provider}")
 
 
 # ---------- channel mappings ----------
