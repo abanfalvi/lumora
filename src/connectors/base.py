@@ -1,9 +1,4 @@
-"""The contract every scheduling provider implements.
-
-Transport (how tools are reached: an MCP server or plain REST) and auth
-(OAuth or API key) are orthogonal — the agent layer only ever sees the
-tools a provider returns from `get_tools`.
-"""
+"""The contract every scheduling provider implements."""
 from __future__ import annotations
 
 from abc import ABC, abstractmethod

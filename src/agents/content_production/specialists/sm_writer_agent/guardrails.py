@@ -173,11 +173,34 @@ def safe_output_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[
     _set_block(state, "safety", None)
     return None
 
+def _consistency_prompt(influencer_name: str, character: str, media_type: str, mime_type: str, new_url) -> HumanMessage:
+    """Ask whether the new media matches the character and the recent media of its kind."""
+    ext = "*.mp4" if media_type == "video" else "*.jpg"
+    subfolder = "videos" if media_type == "video" else "images"
+    history = sorted(Path(f"src/influencers/{influencer_name}/social_contents/{subfolder}").glob(ext))[-5:-1]
+    new_urls = new_url if isinstance(new_url, list) else [new_url]
+    return HumanMessage(content=[
+        {"type": "text", "text":
+                f"""Evaluate if these {media_type} and the predetermined
+                    character description are consistent with the newly created video content.
+                    Respond according to the provided schema.
+                    
+                    Character description:\n{character}"""},
+        {"type": "text", "text": "NEW CONTENT TO EVALUATE:"},
+        *[{"type": media_type, "url": url, "mime_type": mime_type} for url in new_urls],
+        {"type": "text", "text": "PREVIOUSLY PUBLISHED REFERENCE CONTENT (for comparison only — do not evaluate these, only the item above):"},
+        *[{
+            "type": media_type,
+            "base64": base64.b64encode(file.read_bytes()).decode("utf-8"),
+            "mime_type": mime_type,
+        } for file in history],
+    ])
+
+
 @after_agent(can_jump_to=["model"], state_schema=ContentCreatorState)
 def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[str, Any] | None:
     """LLM checks if the produced image/video is still consistent with the last 4 previously generated ones"""
     influencer_name = state.get("influencer_name")
-    media_content_path = f"src/influencers/{influencer_name}/social_contents"
 
     # Use a model to evaluate consistency
     with open(f"src/influencers/{influencer_name}/CHARACTER.md", "r", encoding="utf-8") as f:
@@ -197,50 +220,7 @@ def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) ->
     if new_url is None:
         return None
 
-    def convert_media_to_base64(file: Path):
-        with open(file, "rb") as f:
-            data = base64.b64encode(f.read()).decode(encoding="utf-8")
-        return data
-
-    ext = "*.mp4" if is_video else "*.jpg"
-    subfolder = "videos" if is_video else "images"
-    history_files = sorted(Path(f"{media_content_path}/{subfolder}").glob(ext))[-5:-1]
-    history_files = [convert_media_to_base64(file) for file in history_files]
-
-    if isinstance(new_url, list):
-        consistency_prompt = HumanMessage(content=[
-            {"type": "text", "text": 
-                    f"""Evaluate if these {media_type} and the predetermined
-                    character description are consistent with the newly created video content.
-                    Respond according to the provided schema.
-                    
-                    Character description:\n{character}"""},
-            {"type": "text", "text": "NEW CONTENT TO EVALUATE:"},
-            *[{"type": media_type, "url": url, "mime_type": mime_type} for url in new_url],
-            {"type": "text", "text": "PREVIOUSLY PUBLISHED REFERENCE CONTENT (for comparison only — do not evaluate these, only the item above):"},
-            *[{
-                "type": media_type,
-                "base64": file,
-                "mime_type": mime_type,
-            } for file in history_files],
-        ])
-    else:
-        consistency_prompt = HumanMessage(content=[
-            {"type": "text", "text": 
-                    f"""Evaluate if these {media_type} and the predetermined
-                    character description are consistent with the newly created video content.
-                    Respond according to the provided schema.
-                    
-                    Character description:\n{character}"""},
-            {"type": "text", "text": "NEW CONTENT TO EVALUATE:"},
-            {"type": media_type, "url": new_url, "mime_type": mime_type},
-            {"type": "text", "text": "PREVIOUSLY PUBLISHED REFERENCE CONTENT (for comparison only — do not evaluate these, only the item above):"},
-            *[{
-                "type": media_type,
-                "base64": file,
-                "mime_type": mime_type,
-            } for file in history_files],
-        ])
+    consistency_prompt = _consistency_prompt(influencer_name, character, media_type, mime_type, new_url)
 
     result = _judge("character consistency", lambda: structured_consistency_model.invoke([consistency_prompt]))
     if result is None:
@@ -305,3 +285,37 @@ def check_caption_consistency(state: ContentCreatorState, runtime: Runtime) -> d
         )
     _set_block(state, "caption", None)
     return None
+
+
+VIDEO_PENDING = "video"
+"""The block an entry carries while its background video is being produced."""
+
+
+def review_video(influencer_name: str, content_id: str, url: str) -> list[str]:
+    """The safety and character checks on a background video, which is finished
+    after the writer's own checks ran. Each failed check keeps its own block on
+    the entry, under a name the writer's checks don't lift. Returns the failures."""
+    with open(f"src/influencers/{influencer_name}/CALENDAR.json", "r", encoding="utf-8") as f:
+        calendar = json.load(f)
+    caption = next(post["caption"] for day in calendar.values() for post in day if post["id"] == content_id)
+    with open(f"src/influencers/{influencer_name}/CHARACTER.md", "r", encoding="utf-8") as f:
+        character = f.read()
+
+    violation = _judge("safety", lambda: _violation_probability("video", [url], caption))
+    safety = None
+    if violation is None:
+        safety = "The safety check could not run on the video, so it is unverified."
+    elif violation >= 0.5:
+        safety = "The video was flagged by the safety review."
+
+    prompt = _consistency_prompt(influencer_name, character, "video", "video/mp4", url)
+    verdict = _judge("character consistency", lambda: structured_consistency_model.invoke([prompt]))
+    consistency = None
+    if verdict is None:
+        consistency = "The character consistency check could not run on the video, so it is unverified."
+    elif not verdict.consistent:
+        consistency = f"The video was flagged by the inconsistency review. Reason: {verdict.reasoning}"
+
+    set_block(influencer_name, content_id, "video safety", safety)
+    set_block(influencer_name, content_id, "video character consistency", consistency)
+    return [reason for reason in (safety, consistency) if reason]

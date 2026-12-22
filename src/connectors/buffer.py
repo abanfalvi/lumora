@@ -1,5 +1,3 @@
-"""Buffer (https://buffer.com) — MCP transport, OAuth with dynamic client
-registration or a plain API key."""
 from __future__ import annotations
 
 import json

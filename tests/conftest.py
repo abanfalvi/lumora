@@ -14,6 +14,7 @@ are relative to the project root, so tests must run with that as the cwd.
 """
 import os
 import sys
+import tempfile
 import types
 from pathlib import Path
 
@@ -55,6 +56,13 @@ if "src.memory_store" not in sys.modules:
     sys.modules["src.memory_store"] = _fake_memory_store
 
 os.environ["OPIK_TRACK_DISABLE"] = "true"  # no traces leave the test run
+os.environ["ENVIRONMENT"] = "pytest"  # the Huey queue runs in immediate mode (src/jobs/queue.py)
+
+# The jobs store and the Huey queue get a session-local home, so tests never
+# touch the real checkpoints/jobs.db or checkpoints/queue.db.
+_TEST_STATE_DIR = tempfile.mkdtemp(prefix="lumora-test-state-")
+os.environ["LUMORA_JOBS_DB"] = str(Path(_TEST_STATE_DIR) / "jobs.db")
+os.environ["LUMORA_QUEUE_DB"] = str(Path(_TEST_STATE_DIR) / "queue.db")
 
 import opik  # noqa: E402
 import pytest  # noqa: E402

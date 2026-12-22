@@ -11,19 +11,32 @@ from openrouter import OpenRouter, utils
 import fal_client
 from datetime import datetime
 from pathlib import Path
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from ...blocked import set_block
 from ...utils import FileEditingTools, SkillLoadingTools
 from ....persona_summaries import read_persona
 from .state import ContentCreatorState
+from .utils import find_media_file, index_media_files
 from .....models import LIPSYNC_MODEL, chat_model, model_for
 from .....cancellation import raise_if_stopped
 from .....usage import tracked_call
 
 load_dotenv()
 
-class EditContentCalendar(BaseModel):
-    pass
+
+class VideoMediaFile(BaseModel):
+    """One local media file the video should use."""
+
+    filename: str = Field(description="Bare filename of the media file, e.g. sample_1.jpg — no paths; checked to exist before the subagent runs")
+    context: str = Field(description="What this file shows or is about, and where it should appear in the video")
+
+
+class VideoBrief(BaseModel):
+    """Structured brief for the video creator subagent."""
+
+    goal: str = Field(description="What the video is for, who it is for, and what it should communicate")
+    media: list[VideoMediaFile] = Field(description="The local media files to use, each with its context", default=[])
 
 _KEEP_RECENT_MESSAGES = 12
 """How many of the most recent messages `compress_context` always leaves untouched."""
@@ -389,6 +402,63 @@ class AgentTools:
                 ],
                 "lipsynced": lipsynced_url
             }
+        )
+
+    @tool
+    @staticmethod
+    def call_video_creator_subagent(brief: VideoBrief, runtime: ToolRuntime[None, ContentCreatorState]) -> str:
+        "Delegate a composed multi-scene video to the video creator subagent as a BACKGROUND JOB — use this, not generate_video, when the post needs a video assembled from existing media files (her photos, generated images, audio) across several scenes with precise timing, captions, or music, or longer than generate_video's 10-second cap. The brief carries the goal plus each media file's bare filename and its context; every filename is checked to exist before the job starts. The subagent runs in a separate worker process and can take many minutes: this call returns immediately with a job number, and when the job ends the video is safety- and character-checked, recorded on this calendar entry, and reported to the orchestrator; the entry cannot be published until then — do not poll for it and do not call this tool again for the same brief; continue with the rest of the post meanwhile. For a single short AI-generated clip from a prompt or an image, use generate_video; for a talking avatar from generated audio, use lipsync_video_wth_audio."
+        influencer_name = runtime.state.get("influencer_name") or ""
+        problems = []
+        index = index_media_files(influencer_name)  # one folder walk for the whole brief
+        for m in brief.media:
+            result = find_media_file(m.filename, influencer_name, index)
+            if isinstance(result, str):
+                problems.append(result)
+        if problems:
+            return (
+                "The brief references media files that could not be used:\n"
+                + "\n".join(problems)
+                + "\nFix the filenames and call call_video_creator_subagent again."
+            )
+        content_id = runtime.state.get("content_id")
+        calendar_path = Path(f"src/influencers/{influencer_name}/CALENDAR.json")
+        calendar = json.loads(calendar_path.read_text(encoding="utf-8")) if calendar_path.exists() else {}
+        if not any(post["id"] == content_id for day in calendar.values() for post in day):
+            return (
+                f"No calendar entry {content_id!r} exists, so the video could not be attached to a post. "
+                "No job was started; say so in your response."
+            )
+        thread_id = runtime.config.get("configurable", {}).get("thread_id")
+        media_lines = "\n".join(f"- {m.filename}: {m.context}" for m in brief.media) or "- (none provided)"
+        prompt = (
+            f"{brief.goal}\n\n"
+            "Media files for this video (bare filenames — copy the ones you need into the sandbox "
+            f"with upload_media; full local paths are resolved for you):\n{media_lines}"
+        )
+        from .....jobs.dispatch import dispatch, root_thread_id
+
+        from .guardrails import VIDEO_PENDING
+
+        # Not publishable until the video is in and checked. Set before the job
+        # exists, so a fast job can't finish first and be re-blocked.
+        set_block(influencer_name, content_id, VIDEO_PENDING, "Its video is still being produced.")
+        job_id = dispatch(
+            "video_creator",
+            payload={
+                "prompt": prompt,
+                "goal": brief.goal,
+                "influencer_name": influencer_name,
+                "parent_thread": thread_id,
+                "content_id": content_id,
+            },
+            callback_thread=root_thread_id(thread_id),
+        )
+        return (
+            f"Video creation started as background job #{job_id}. The video creator subagent runs in a "
+            "separate worker process and can take many minutes. Do not call this tool again for the same "
+            "brief and do not poll for the result — when the job finishes, its outcome is delivered to the "
+            "orchestrator automatically. Continue with the rest of the post meanwhile."
         )
 
     @tool

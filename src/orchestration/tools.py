@@ -186,8 +186,8 @@ class AgentTools:
             "voice_name": persona_workflow.get("voice_name")
         })
 
-    @tool
     @staticmethod
+    @tool
     async def call_content_production_manager(instruction: str, runtime: ToolRuntime[None, OrchestratorState]):
         """Delegate to the Content Production department manager to plan or produce content
         for the currently active influencer.

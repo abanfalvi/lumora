@@ -1,6 +1,3 @@
-# Content Strategist Agent
-# Aim: Design the content calendar to follow
-
 from dotenv import load_dotenv
 from pathlib import Path
 from typing import Callable

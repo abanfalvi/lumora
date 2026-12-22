@@ -1,0 +1,55 @@
+from dotenv import load_dotenv
+from pathlib import Path
+
+from langchain.agents import create_agent
+from langchain_openrouter import ChatOpenRouter
+from langchain.agents.middleware import ModelFallbackMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
+
+from ......models import VIDEO_CREATOR_MODEL, fallback_models
+from ......tracing import prompt_link, track, versioned_prompt
+from ......memory_store import shared_memory_store
+from ....utils import checkpointer
+from .tools import VideoCreatorTools
+from .state import CreatorAgentState
+from .middleware import show_render
+
+load_dotenv()
+
+video_creator_model = ChatOpenRouter(
+    model=VIDEO_CREATOR_MODEL,
+    temperature=0.4,
+    max_tokens=4096,
+    timeout=120000,
+)
+
+model_fallback = ModelFallbackMiddleware(*fallback_models("multimodal"))
+
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("video_creator/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
+
+all_tools = [
+    VideoCreatorTools.write_code,
+    VideoCreatorTools.edit_code,
+    VideoCreatorTools.read_file,
+    VideoCreatorTools.upload_media,
+    VideoCreatorTools.render_video,
+    VideoCreatorTools.download_file,
+]
+
+video_creator_agent = create_agent(
+    model=video_creator_model,
+    tools=all_tools,
+    system_prompt=SYSTEM_PROMPT,
+    middleware=[
+        prompt_link(SYSTEM_PROMPT_VERSION),
+        show_render,
+        model_fallback,
+        ToolCallLimitMiddleware(tool_name="render_video", run_limit=2),
+        ModelCallLimitMiddleware(run_limit=30)
+    ],
+    name="video_creator_agent",
+    state_schema=CreatorAgentState,
+    checkpointer=checkpointer,
+    store=shared_memory_store,
+)
+
+video_creator_agent = track(video_creator_agent)

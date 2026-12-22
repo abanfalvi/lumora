@@ -56,6 +56,25 @@ Creating an influencer in the web app only makes a project (a working name and a
 persona is designed in a chat, and the project is linked to the persona folder that the Character Design
 agent creates. Persona folders that already exist show up as projects automatically.
 
+### Background jobs and scheduled routines
+
+`uv run lumora` also starts a **background worker** (a separate process, a Huey consumer with its queue
+in `checkpoints/queue.db`). Long work runs there instead of inside a chat turn:
+
+- **Video creation** — when the SM Content Writer delegates a multi-scene video, the whole video creator
+  subagent run becomes a background job. The tool returns immediately with a job number; when the job
+  finishes, the result is delivered to the orchestrator, who relays it or hands it back to Content
+  Production. Job state lives in `checkpoints/jobs.db` and is visible at `GET /api/jobs`.
+- **Scheduled routines** — `POST /api/chats/{id}/routines` with `{ "instruction": ..., "interval_minutes": ... }`
+  fires that instruction into the chat's orchestrator on a schedule. A reconciler in the worker sweeps
+  every minute, so fires missed while the worker was down are caught when it comes back.
+  `GET /api/chats/{id}/routines` lists them, `DELETE /api/routines/{id}` removes one.
+
+Run the worker on its own with `uv run lumora-worker` (or `uv run lumora --no-worker` to run only the
+app). The worker must be running for jobs and routines to execute; jobs queued while it is down run
+when it starts again. All state — app database, checkpoints, job database, queue — lives in
+`checkpoints/`, so backing up or moving the install means copying that folder (plus `src/influencers/`).
+
 ## How it works
 
 ```

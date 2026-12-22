@@ -1,9 +1,4 @@
-"""OAuth 2.1 helpers for providers that support it (Buffer today).
-
-Flow: discover metadata -> dynamic client registration (RFC 7591) ->
-authorization redirect with PKCE -> token exchange -> refresh. The
-provider-agnostic parts live here; providers only supply their metadata.
-"""
+"""OAuth 2.1 helpers for providers that support it"""
 from __future__ import annotations
 
 import base64

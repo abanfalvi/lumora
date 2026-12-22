@@ -1,6 +1,8 @@
 # Main Orchestrator Agent
 # Aim: Main point of contact to get something done for the user
 
+import asyncio
+
 from dotenv import load_dotenv
 from pathlib import Path
 
@@ -51,9 +53,11 @@ async def build_orchestrator():
     return track(orchestrator_agent)
 
 orchestrator_agent = None
+_build_lock = asyncio.Lock()
 
 async def get_orchestrator_agent():
     global orchestrator_agent
-    if orchestrator_agent is None:
-        orchestrator_agent = await build_orchestrator()
+    async with _build_lock:
+        if orchestrator_agent is None:
+            orchestrator_agent = await build_orchestrator()
     return orchestrator_agent

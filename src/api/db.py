@@ -186,6 +186,12 @@ def get_chat(chat_id: int) -> dict | None:
     return _chat_dict(row) if row else None
 
 
+def get_chat_by_thread(thread_id: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM chats WHERE thread_id = ?", (thread_id,)).fetchone()
+    return _chat_dict(row) if row else None
+
+
 def create_chat(influencer_id: int) -> dict:
     now = _now()
     with connect() as conn:
@@ -231,6 +237,24 @@ def record_turn_event(turn_id: int, event: dict) -> None:
             conn.execute(
                 "INSERT INTO turn_events (turn_id, event) VALUES (?, ?)", (turn_id, json.dumps(event, default=str))
             )
+
+
+def record_background_turn(chat_id: int, earlier: int, events: list[dict]) -> None:
+    """Log a finished run that no user message started, in one transaction, so a
+    server restart never finds it half-written. Its empty `text` marks it."""
+    logged = any(
+        turn["text"] == "" and turn["earlier"] == earlier and turn["events"] == events for turn in list_turns(chat_id)
+    )
+    if logged:  # a restart can replay the logging of a run
+        return
+    with connect() as conn:
+        turn_id = conn.execute(
+            "INSERT INTO turns (chat_id, text, earlier, finished) VALUES (?, '', ?, 1)", (chat_id, earlier)
+        ).lastrowid
+        conn.executemany(
+            "INSERT INTO turn_events (turn_id, event) VALUES (?, ?)",
+            [(turn_id, json.dumps(event, default=str)) for event in events],
+        )
 
 
 def list_turns(chat_id: int) -> list[dict]:
