@@ -1,0 +1,59 @@
+name: Dependency security
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/dependency-security.yml"
+      - "uv.lock"
+      - "pyproject.toml"
+      - "frontend/package-lock.json"
+      - "frontend/package.json"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependency-security-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  audit-python:
+    name: Audit (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "latest"
+      - name: Export locked dependencies
+        run: uv export --frozen --format requirements-txt --no-hashes --no-emit-project -o /tmp/requirements.txt
+      - name: Audit
+        run: uvx pip-audit -r /tmp/requirements.txt
+      - name: Retain audit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: python-dependency-audit
+          path: /tmp/requirements.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  audit-frontend:
+    name: Audit (Frontend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Audit
+        working-directory: frontend
+        run: npm audit --audit-level=high
