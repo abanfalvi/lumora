@@ -1,3 +1,6 @@
+# Keeps the existing pgdata volume when the folder is renamed.
+name: ai_influencer
+
 services:
   postgres:
     image: postgres:18
