@@ -143,6 +143,19 @@ def _trim(value):
     return value
 
 
+def _by_model(calls: list[dict]) -> dict[str, dict]:
+    """Tokens and price per model, to compare runs whose providers charged differently."""
+    models: dict[str, dict] = {}
+    for call in calls:
+        used = models.setdefault(
+            str(call["model"]), {"input": 0, "output": 0, "cost": 0.0}
+        )
+        used["input"] += call["input_tokens"] or 0
+        used["output"] += call["output_tokens"] or 0
+        used["cost"] += call["cost"] or 0
+    return models
+
+
 def write(run_dir: Path, result, recorder: StepRecorder, usage_path: Path) -> str:
     """One file per run with its steps, and a summary of all of them. Returns the summary."""
     wait_for_cost_lookups()
@@ -152,6 +165,7 @@ def write(run_dir: Path, result, recorder: StepRecorder, usage_path: Path) -> st
         "|---|---|---|---|---|---|",
     ]
     agent_total = 0.0
+    runs = []
     for test in result.test_results:
         output = test.test_case.task_output
         run_id = output["run_id"]
@@ -167,6 +181,18 @@ def write(run_dir: Path, result, recorder: StepRecorder, usage_path: Path) -> st
             if s.scoring_failed or s.value < 1
         ]
         span = recorder.spans.get(run_id)
+        runs.append(
+            {
+                "run_id": run_id,
+                "seconds": output["seconds"],
+                "cost": cost,
+                "usage": _by_model(calls),
+                "unpriced_calls": unpriced,
+                "crashed": bool(output.get("error")),
+                "scores": {s.name: s.value for s in scores if not s.scoring_failed},
+                "skills_loaded": output.get("skills_loaded", []),
+            }
+        )
 
         lines = [
             f"# {run_id}",
@@ -215,6 +241,7 @@ def write(run_dir: Path, result, recorder: StepRecorder, usage_path: Path) -> st
         f"Agent cost ${agent_total:.4f}, judging and other scoring ${total - agent_total:.4f}, "
         f"total ${total:.4f}.",
     ]
+    (run_dir / "results.json").write_text(json.dumps(runs, indent=2), encoding="utf-8")
     text = "\n".join(summary)
     (run_dir / "summary.md").write_text(text + "\n", encoding="utf-8")
     return text

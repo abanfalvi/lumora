@@ -8,4 +8,4 @@ class AuditorState(AgentState):
     department_name: Literal[
         "persona_identity", "content_production", "engagement_community"
     ]
-    active_step: str
+    agent_name: str  # the specialist whose traces are being audited

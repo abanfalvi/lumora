@@ -165,14 +165,37 @@ def _audit_chat(root: str, chat_id: int, influencer_name: str) -> None:
 def _is_due(audit: dict, chat: dict) -> bool:
     if audit["last_run_at"] and chat["updated_at"] <= audit["last_run_at"]:
         return False
-    return not store.audit_failed_since(
-        audit["thread_id"], (datetime.now(UTC) - RETRY_AFTER).isoformat()
+    return not store.job_failed_since(
+        "audit", audit["thread_id"], (datetime.now(UTC) - RETRY_AFTER).isoformat()
     )
 
 
+def _evolve_skills() -> None:
+    """For every influencer with a registered chat. Findings can be left over from
+    an earlier sweep that was paused or failed, so this isn't limited to the
+    chats just audited."""
+    from . import evolution
+
+    done = set()
+    for audit in store.list_audits():
+        chat = db.get_chat(audit["chat_id"])
+        influencer = db.get_influencer(chat["influencer_id"]) if chat else None
+        slug = influencer and influencer["slug"]
+        if not slug or slug in done or not may_audit(audit["thread_id"]):
+            continue
+        done.add(slug)
+        try:
+            evolution.evolve(
+                slug, chat["id"], lambda root=audit["thread_id"]: may_audit(root)
+            )
+        except Exception:
+            logger.exception("Could not evolve the skills for %s", slug)
+
+
 def sweep() -> None:
-    """Audit every chat used since its last audit, one after another. Returns at
-    once if the previous sweep is still running."""
+    """Audit every chat used since its last audit, one after another, then turn
+    what the audits found into skills. Returns at once if the previous sweep is
+    still running."""
     if not _sweeping.acquire(blocking=False):
         return
     try:
@@ -191,5 +214,6 @@ def sweep() -> None:
                 _audit_chat(audit["thread_id"], chat["id"], influencer["slug"])
             except Exception:
                 logger.exception("Could not audit chat %s", chat["id"])
+        _evolve_skills()
     finally:
         _sweeping.release()

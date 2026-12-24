@@ -13,6 +13,16 @@ def influencers_dir() -> Path:
     return Path(os.environ.get("LUMORA_INFLUENCERS_DIR", "src/influencers"))
 
 
+def writer_skills_dir() -> Path:
+    """The content writer's skills. An eval sets LUMORA_WRITER_SKILLS_DIR to try candidate skills."""
+    return Path(
+        os.environ.get(
+            "LUMORA_WRITER_SKILLS_DIR",
+            "src/agents/content_production/specialists/sm_writer_agent/skills",
+        )
+    )
+
+
 def influencer_path(influencer_name: str | None, *parts: str) -> Path:
     """A file or folder of one influencer. With no name the path points nowhere, so existence checks say no."""
     return influencers_dir().joinpath(str(influencer_name), *parts)

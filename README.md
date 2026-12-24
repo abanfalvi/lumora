@@ -241,6 +241,23 @@ success trace (a good call worth reinforcing) or a failure trace (an "avoid / pr
 **Skill files** are Markdown with a name and description in the frontmatter, kept in a specialist's `skills/`
 folder. Only the content writer loads them: it lists them and reads them on demand.
 
+**Skill evolution** runs in the worker after the audits of a sweep, for each influencer with findings about the
+content writer:
+
+1. The writer eval runs with the current skills, as the baseline.
+2. The skill creator drafts new skills, or refines existing ones, from the findings.
+3. The same eval runs with the drafts added.
+4. A draft is saved only if the writer loaded it, no case crashed, the mean score didn't fall by more than 0.02,
+   and either cost fell by 10% or time by 20%, without the other rising by that much. Cost compares tokens at
+   the baseline's price per model, because the same model's price varies with the provider that serves it.
+5. Otherwise the creator refines it with the reason, up to 3 times. After that the findings are dropped.
+
+It pauses between eval runs if you start using the app, and is retried after 12 hours if it fails. Runs are listed
+at `GET /api/jobs` with the kind `skill_evolution`, and their reports are in `evals/results/evolution/`. Each
+eval is a cheap-tier run of all writer cases, so one pass is 2 to 5 of them. `LUMORA_EVOLVE_CASES` (comma-separated
+case ids) and `LUMORA_EVOLVE_TRIALS` change that. Findings about the content strategist are kept but not used:
+it has neither a skill loader nor an eval.
+
 ### State, memory and observability
 
 - **Threads.** Every agent has its own checkpointed conversation thread in SQLite. The workflow and
@@ -280,7 +297,7 @@ src/
 │   └── engagement_community/ insights/reply agent + Meta webhook receiver
 ├── auditor/             trace extraction and lesson saving
 ├── connectors/          publishing providers (Buffer), OAuth, credential crypto, per-influencer resolution
-├── self_evolution.py    success traces -> skill files
+├── self_evolution.py    skill creator: requests and audit findings -> skill files
 ├── influencers/<name>/  per influencer: CHARACTER.md, PERSONALITY.md, BACKSTORY.md,
 │                        CALENDAR.json, CONTENT_STRATEGY.md, img/, social_contents/
 ├── memory_store.py      shared Postgres store

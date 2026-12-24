@@ -199,13 +199,13 @@ def fail_running_jobs(error: str) -> list[int]:
 def undelivered_jobs(interrupted_error: str, max_attempts: int) -> list[int]:
     """Finished jobs the chat still hasn't heard about: video jobs, and any job
     a worker restart cut off. Those already given up on are left alone. The
-    chat never hears about audits or engagement events — the latter are
+    chat never hears about audits, skill evolution or engagement events — the last are
     retried as jobs instead (interrupted_engagement_jobs)."""
     _ensure_init()
     with connect() as conn:
         rows = conn.execute(
             "SELECT id FROM jobs WHERE delivered = 0 AND attempts < ? AND status IN ('done', 'failed')"
-            " AND kind NOT IN ('audit', 'engagement_event') AND (kind = 'video_creator' OR error = ?) ORDER BY id",
+            " AND kind NOT IN ('audit', 'skill_evolution', 'engagement_event') AND (kind = 'video_creator' OR error = ?) ORDER BY id",
             (max_attempts, interrupted_error),
         ).fetchall()
         return [row["id"] for row in rows]
@@ -422,12 +422,12 @@ def set_audit_run(thread_id: str, started_at: str) -> None:
         )
 
 
-def audit_failed_since(thread_id: str, since: str) -> bool:
+def job_failed_since(kind: str, thread_id: str, since: str) -> bool:
     _ensure_init()
     with connect() as conn:
         row = conn.execute(
-            "SELECT 1 FROM jobs WHERE kind = 'audit' AND status = 'failed' AND callback_thread = ? AND created_at > ?",
-            (thread_id, since),
+            "SELECT 1 FROM jobs WHERE kind = ? AND status = 'failed' AND callback_thread = ? AND created_at > ?",
+            (kind, thread_id, since),
         ).fetchone()
         return row is not None
 

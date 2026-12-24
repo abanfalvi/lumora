@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from .....cancellation import raise_if_stopped
 from .....media import save_jpeg
 from .....models import LIPSYNC_MODEL, chat_model, model_for
-from .....paths import influencer_path
+from .....paths import influencer_path, writer_skills_dir
 from .....usage import tracked_call
 from ....persona_summaries import read_persona
 from ....skill_loading import SkillLoadingTools
@@ -818,15 +818,10 @@ class AgentTools:
     @staticmethod
     def load_available_skills() -> list[dict] | str:
         "List the names and descriptions of the personality skills available to load"
-        return SkillLoadingTools.load_skill_names(
-            r"src\agents\content_production\specialists\sm_writer_agent\skills"
-        )
+        return SkillLoadingTools.load_skill_names(str(writer_skills_dir()))
 
     @tool
     @staticmethod
     def load_skill_content(skill_name: str) -> str:
         "Load the full content of a specific personality skill by name"
-        return SkillLoadingTools.load_skill(
-            skill_name,
-            r"src\agents\content_production\specialists\sm_writer_agent\skills",
-        )
+        return SkillLoadingTools.load_skill(skill_name, str(writer_skills_dir()))

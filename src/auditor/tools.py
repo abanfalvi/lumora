@@ -5,7 +5,6 @@ from dotenv import load_dotenv
 from langchain.tools import ToolRuntime, tool
 
 from ..agents.skill_loading import SkillLoadingTools
-from ..self_evolution import convert_to_skill
 
 load_dotenv()
 
@@ -16,7 +15,6 @@ class AgentTools:
     @tool
     @staticmethod
     def save_learnable_traces(
-        active_agent: str,
         success_trace: bool,
         title: str,
         description: str,
@@ -29,7 +27,6 @@ class AgentTools:
         Store both positive and undesired exemplary traces that can be used for improving the specialist agents
 
         Args:
-        active_agent: str = name of the agent the traces belong to
         success_trace: bool = whether the current input is to reinforce a behaviour (True) or serve as a negative example (False)
         title: str = a concise summary of the core strategy (e.g., "Navigating Multi-Step Search Filters")
         description: str = one-sentence overview of the item's purpose
@@ -50,7 +47,7 @@ class AgentTools:
                 str(uuid.uuid4()),
                 {
                     "type": "success",
-                    "active_agent": active_agent,
+                    "active_agent": runtime.state.get("agent_name"),
                     "Title": title,
                     "Description": description,
                     "Content": content,
@@ -67,7 +64,7 @@ class AgentTools:
                 str(uuid.uuid4()),
                 {
                     "type": "failure",
-                    "active_agent": active_agent,
+                    "active_agent": runtime.state.get("agent_name"),
                     "Title": title,
                     "Description": description,
                     "Avoid": avoid,
@@ -75,17 +72,6 @@ class AgentTools:
                 },
             )
             return "Undesired trace has been saved!"
-
-    @tool
-    @staticmethod
-    def call_skill_converter(runtime: ToolRuntime[None, AuditorState]) -> str:
-        "Convert this influencer's saved successful traces into reusable skill files for the relevant specialist agents, then remove those traces from the store."
-        convert_to_skill(
-            runtime.state.get("influencer_name"),
-            runtime.state.get("department_name"),
-            runtime.store,
-        )
-        return "Your created success traces have been converted to skills and deleted from storage"
 
     @tool
     @staticmethod

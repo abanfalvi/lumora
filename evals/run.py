@@ -166,7 +166,10 @@ def _run_writer(case: dict, folder: Path, content_id: str, tier: str) -> dict:
         + f"\n\nFINAL ANSWER:\n{answer}"
         f"{PERSONA_MARKER}{persona}"
     )  # the judges only get `output`, so the persona goes in it
-    return {"checks": checks, "media": media, "output": output}
+    loaded = [
+        c["args"].get("skill_name") for c in calls if c["name"] == "load_skill_content"
+    ]
+    return {"checks": checks, "media": media, "output": output, "skills_loaded": loaded}
 
 
 def _run_video(case: dict, folder: Path, content_id: str, tier: str) -> dict:
@@ -317,6 +320,10 @@ def main() -> None:
         help="folder name under src/influencers to copy; default is the first one",
     )
     parser.add_argument("--name", help="experiment name shown in Opik")
+    parser.add_argument("--out", help="folder for the reports, inside the project")
+    parser.add_argument(
+        "--skills-dir", help="run the writer with the skills in this folder"
+    )
     args = parser.parse_args()
 
     cases = json.loads(CASES.read_text(encoding="utf-8"))[args.agent]
@@ -328,6 +335,9 @@ def main() -> None:
     elif args.tier == "full":
         cases = [c for c in cases if c.get("full")]
 
+    if args.skills_dir:
+        os.environ["LUMORA_WRITER_SKILLS_DIR"] = str(Path(args.skills_dir).resolve())
+    out = Path(args.out).resolve() if args.out else None
     _isolate()
     personas = sorted(
         p
@@ -346,7 +356,7 @@ def main() -> None:
     from src import models, usage
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_dir = RESULTS / f"{stamp}-{args.agent}-{args.tier}"
+    run_dir = out or RESULTS / f"{stamp}-{args.agent}-{args.tier}"
     run_dir.mkdir(parents=True)
     usage.LOG_PATH = run_dir / "usage.jsonl"
 

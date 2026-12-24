@@ -176,7 +176,6 @@ class Auditor(type(scripted())):
             reply = calls(
                 "save_learnable_traces",
                 {
-                    "active_agent": "a",
                     "success_trace": True,
                     "title": f"lesson {len(self.asked)}",
                     "description": "d",
