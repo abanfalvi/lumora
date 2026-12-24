@@ -1,7 +1,6 @@
 from typing import Any, Callable
 from pydantic import BaseModel, Field
-from pathlib import Path
-import base64, os, re, json, logging
+import base64, os, re, logging
 
 from langchain.agents.middleware import after_agent, before_agent
 from langgraph.runtime import Runtime
@@ -13,7 +12,9 @@ from .....tracing import set_span_details, track_call
 from .....usage import tracked_call
 from ....send_backs import send_back
 from ...blocked import set_block
+from ...content_calendar import read_entry
 from .state import ContentCreatorState
+from .....paths import influencer_path
 
 class ConsistencyDimension(BaseModel):
     match: bool = Field(description="True if this specific dimension matches the reference character/media, false if it visibly differs")
@@ -24,7 +25,7 @@ class ConsistencyRubric(BaseModel):
     skin_tone: ConsistencyDimension = Field(description="Skin tone and texture, on both face and any visible body, matches the locked character across lighting/context differences")
     hair: ConsistencyDimension = Field(description="Hair color, texture, and length match (styling/parting may vary if within the character's stated variation range)")
     body_build: ConsistencyDimension = Field(description="Height impression, frame/build, and proportions match; no unexplained change in body type")
-    distinguishing_marks: ConsistencyDimension = Field(description="Tattoos, scars, piercings, birthmarks, or freckle clusters are present, correctly placed, and unchanged — none missing, added, or moved")
+    distinguishing_marks: ConsistencyDimension = Field(description="Tattoos, scars, piercings, moles, or birthmarks are present, correctly placed, and unchanged — none missing, added, or moved. Freckles are not a distinguishing mark")
     consistent: bool = Field(description="Overall verdict: true only if every dimension above matches. Styling, outfit, pose, expression, setting, and lighting are expected to vary across posts and must NOT affect this verdict")
     reasoning: str = Field(description="If not consistent, a concise summary of which dimension(s) failed and why. Leave empty if consistent.", default="")
 
@@ -135,26 +136,21 @@ def close_review(state: ContentCreatorState, runtime: Runtime) -> None:
     _set_block(state, "review", None)
 
 
+def _new_media(state: ContentCreatorState) -> tuple[str, str | list[str] | None]:
+    """The type and URL of what this run made. A lipsynced clip is a video whether it was made
+    from a video or from a still image."""
+    clip = state.get("lipsynced") or state.get("video_url")
+    return ("video", clip) if clip else ("image", state.get("img_url"))
+
+
 @after_agent(can_jump_to=["model"], state_schema=ContentCreatorState)
 def safe_output_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[str, Any] | None:
     """A decision model checks that the image/video & caption contain nothing NSFW, harmful or advisory"""
     influencer_name = state.get("influencer_name")
     content_id = state.get("content_id")
-    with open(f"src/influencers/{influencer_name}/CALENDAR.json", "r", encoding="utf-8") as f:
-        calendar = json.load(f)
-        entry = [post for _, e in calendar.items() for post in e if post["id"] == content_id]
-        caption = entry[0]['caption']
+    caption = read_entry(influencer_name, content_id)["caption"]
 
-    is_video = bool(state.get("video_url"))
-    is_lipsynced = bool(state.get("lipsynced"))
-    media_type = "video" if is_video else "image"
-    if is_lipsynced:
-        new_url = state.get("lipsynced")
-    elif is_video:
-        new_url = state.get("video_url")
-    else:
-        new_url = state.get("img_url")
-
+    media_type, new_url = _new_media(state)
     if new_url is None:
         return None
 
@@ -173,17 +169,25 @@ def safe_output_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[
     _set_block(state, "safety", None)
     return None
 
+_FRECKLE_RULE = (
+    "Ignore freckles entirely. Their presence, absence, amount or visibility never fails any dimension "
+    "or the overall verdict, even where the character description says otherwise: generated media "
+    "renders them unevenly, and they do not change who she is."
+)
+
+
 def _consistency_prompt(influencer_name: str, character: str, media_type: str, mime_type: str, new_url) -> HumanMessage:
     """Ask whether the new media matches the character and the recent media of its kind."""
     ext = "*.mp4" if media_type == "video" else "*.jpg"
     subfolder = "videos" if media_type == "video" else "images"
-    history = sorted(Path(f"src/influencers/{influencer_name}/social_contents/{subfolder}").glob(ext))[-5:-1]
+    history = sorted(influencer_path(influencer_name, "social_contents", subfolder).glob(ext))[-5:-1]
     new_urls = new_url if isinstance(new_url, list) else [new_url]
     return HumanMessage(content=[
         {"type": "text", "text":
                 f"""Evaluate if these {media_type} and the predetermined
                     character description are consistent with the newly created video content.
                     Respond according to the provided schema.
+                    {_FRECKLE_RULE}
                     
                     Character description:\n{character}"""},
         {"type": "text", "text": "NEW CONTENT TO EVALUATE:"},
@@ -203,20 +207,11 @@ def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) ->
     influencer_name = state.get("influencer_name")
 
     # Use a model to evaluate consistency
-    with open(f"src/influencers/{influencer_name}/CHARACTER.md", "r", encoding="utf-8") as f:
+    with open(influencer_path(influencer_name, "CHARACTER.md"), "r", encoding="utf-8") as f:
         character = f.read()
 
-    is_video = bool(state.get("video_url"))
-    is_lipsynced = bool(state.get("lipsynced"))
-    media_type = "video" if is_video else "image"
-    mime_type = "video/mp4" if is_video else "jpeg"
-    if is_lipsynced:
-        new_url = state.get("lipsynced")
-    elif is_video:
-        new_url = state.get("video_url")
-    else:
-        new_url = state.get("img_url")
-
+    media_type, new_url = _new_media(state)
+    mime_type = "video/mp4" if media_type == "video" else "jpeg"
     if new_url is None:
         return None
 
@@ -240,15 +235,12 @@ def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) ->
 def check_caption_consistency(state: ContentCreatorState, runtime: Runtime) -> dict[str, Any] | None:
     """LLM checks if the caption's voice, claims, and values are consistent with PERSONALITY.md and BACKSTORY.md"""
     influencer_name = state.get("influencer_name")
-    caption_path = f"src/influencers/{influencer_name}/social_contents/CAPTION.md"
-    personality_path = f"src/influencers/{influencer_name}/PERSONALITY.md"
-    backstory_path = f"src/influencers/{influencer_name}/BACKSTORY.md"
+    caption_path = influencer_path(influencer_name, "social_contents", "CAPTION.md")
+    personality_path = influencer_path(influencer_name, "PERSONALITY.md")
+    backstory_path = influencer_path(influencer_name, "BACKSTORY.md")
 
     content_id = state.get("content_id")
-    with open(f"src/influencers/{influencer_name}/CALENDAR.json", "r", encoding="utf-8") as f:
-        calendar = json.load(f)
-        entry = [post for _, e in calendar.items() for post in e if post["id"] == content_id]
-        caption = entry[0]['caption']
+    caption = read_entry(influencer_name, content_id)["caption"]
 
     with open(personality_path, "r", encoding="utf-8") as f:
         personality = f.read()
@@ -295,10 +287,8 @@ def review_video(influencer_name: str, content_id: str, url: str) -> list[str]:
     """The safety and character checks on a background video, which is finished
     after the writer's own checks ran. Each failed check keeps its own block on
     the entry, under a name the writer's checks don't lift. Returns the failures."""
-    with open(f"src/influencers/{influencer_name}/CALENDAR.json", "r", encoding="utf-8") as f:
-        calendar = json.load(f)
-    caption = next(post["caption"] for day in calendar.values() for post in day if post["id"] == content_id)
-    with open(f"src/influencers/{influencer_name}/CHARACTER.md", "r", encoding="utf-8") as f:
+    caption = read_entry(influencer_name, content_id)["caption"]
+    with open(influencer_path(influencer_name, "CHARACTER.md"), "r", encoding="utf-8") as f:
         character = f.read()
 
     violation = _judge("safety", lambda: _violation_probability("video", [url], caption))

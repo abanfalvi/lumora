@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 load_dotenv()
 
 from . import db, turns  # noqa: E402
+from ..agents.engagement_community.webhook import router as meta_webhook_router  # noqa: E402
 from ..jobs import store as job_store  # noqa: E402
 from .calendar import router as calendar_router  # noqa: E402
 from .chat import router as chat_router  # noqa: E402
@@ -47,6 +48,7 @@ app.include_router(skills_router)
 app.include_router(models_router)
 app.include_router(connectors_router)
 app.include_router(calendar_router)
+app.include_router(meta_webhook_router)
 
 
 @app.get("/api/health")

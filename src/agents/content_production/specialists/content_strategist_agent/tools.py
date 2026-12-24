@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from ...utils import FileEditingTools
 from ....persona_summaries import read_persona
 from .state import ContentPlanningState
+from .....paths import influencer_path
 
 load_dotenv()
 
@@ -68,7 +69,7 @@ class AgentTools:
     def add_calendar_entry(date: str, idea: str, content_type: Literal["image", "video", "text"], platforms: List[Literal["instagram", "thread"]], runtime: ToolRuntime[None, ContentPlanningState], notes: str = "") -> str:
         "Add a new content idea to the influencer's CALENDAR.json under the given date (YYYY-MM-DD). A date may hold multiple entries."
         influencer_name = runtime.state.get("influencer_name")
-        calendar_path = f"src/influencers/{influencer_name}/CALENDAR.json"
+        calendar_path = influencer_path(influencer_name, "CALENDAR.json")
 
         with _calendar_lock:
             with open(calendar_path, "r", encoding="utf-8") as f:
@@ -95,7 +96,7 @@ class AgentTools:
     def edit_calendar_entry(date: str, id: str, runtime: ToolRuntime[None, ContentPlanningState], idea: Optional[str] = None, content_type: Optional[Literal["image", "video", "text"]] = None, platforms: Optional[List[Literal["instagram", "thread"]]] = None, notes: Optional[str] = None, caption: Optional[str] = None, asset_links: Optional[List[str]] = None):
         "Update one or more fields of an existing CALENDAR.json entry, identified by its date and id. Only the fields you pass are changed."
         influencer_name = runtime.state.get("influencer_name")
-        calendar_path = f"src/influencers/{influencer_name}/CALENDAR.json"
+        calendar_path = influencer_path(influencer_name, "CALENDAR.json")
 
         with _calendar_lock:
             with open(calendar_path, "r", encoding="utf-8") as f:
@@ -118,7 +119,7 @@ class AgentTools:
     def list_upcoming_contents(n_contents: int, runtime: ToolRuntime[None, ContentPlanningState]):
         "List the next n_contents calendar entries that have not yet been marked POSTED"
         influencer_name = runtime.state.get("influencer_name")
-        calendar_path = f"src/influencers/{influencer_name}/CALENDAR.json"
+        calendar_path = influencer_path(influencer_name, "CALENDAR.json")
 
         with open(calendar_path, "r", encoding="utf-8") as f:
             content_calendar = json.load(f)
@@ -184,7 +185,7 @@ class AgentTools:
     def content_strategy(runtime: ToolRuntime[None, ContentPlanningState], edit: bool = True, strategy: str = ""):
         "Read or edit the content strategy for this influencer. Provide the strategy parameter only if you want to edit/append new content."
         influencer_name = runtime.state.get("influencer_name")
-        filepath = f"src/influencers/{influencer_name}/CONTENT_STRATEGY.md"
+        filepath = influencer_path(influencer_name, "CONTENT_STRATEGY.md")
         if edit:
             return FileEditingTools.append_filecontent(strategy, filepath)
         else:

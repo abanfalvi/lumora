@@ -17,8 +17,10 @@ load_dotenv()
 
 video_creator_model = ChatOpenRouter(
     model=VIDEO_CREATOR_MODEL,
-    temperature=0.4,
-    max_tokens=4096,
+    temperature=0.3,
+    max_tokens=8192,
+    # frequency_penalty=0.2,
+    reasoning={"effort": "high"},
     timeout=120000,
 )
 
@@ -43,7 +45,7 @@ video_creator_agent = create_agent(
         prompt_link(SYSTEM_PROMPT_VERSION),
         show_render,
         model_fallback,
-        ToolCallLimitMiddleware(tool_name="render_video", run_limit=2),
+        ToolCallLimitMiddleware(tool_name="render_video", run_limit=5),
         ModelCallLimitMiddleware(run_limit=30)
     ],
     name="video_creator_agent",

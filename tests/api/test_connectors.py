@@ -105,8 +105,8 @@ def test_tools_come_from_the_connection(client, monkeypatch):
     response = client.get("/api/connectors/providers/buffer/tools")
     assert response.status_code == 200
     assert response.json() == [
-        {"name": "create_post", "description": "Create a post."},
-        {"name": "list_channels", "description": ""},
+        {"name": "create_post"},
+        {"name": "list_channels"},
     ]
 
 

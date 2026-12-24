@@ -9,7 +9,8 @@ from typing import List, Literal
 import threading
 
 from .state import EngagementState
-from .guardrails import _passes_moderation
+from .guardrails import _moderate_comments
+from ....paths import influencer_path
 
 load_dotenv()
 
@@ -63,7 +64,8 @@ class AgentTools:
             raise RuntimeError(f"Failed to fetch comments for {media_id}: {resp.text}")
 
         comments = resp.json().get("data", [])
-        safe_comments = [c for c in comments if _passes_moderation(c.get("text", ""))]
+        verdicts = _moderate_comments([c.get("text", "") for c in comments])
+        safe_comments = [c for c, safe in zip(comments, verdicts) if safe]
         return json.dumps(safe_comments)
 
     @tool
@@ -79,7 +81,7 @@ class AgentTools:
         if resp.is_error or "error" in resp.json():
             raise RuntimeError(f"Failed to reply to comment {comment_id}: {resp.text}")
 
-        log_path = f"src/influencers/{influencer_name}/engagement/replied_comments.json"
+        log_path = influencer_path(influencer_name, "engagement", "replied_comments.json")
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
         with _reply_lock:
             replied = json.load(open(log_path)) if os.path.exists(log_path) else []

@@ -5,9 +5,10 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import get_args
+from ..paths import influencers_dir
 
 DB_PATH = Path("checkpoints/web_app.db")
-INFLUENCERS_DIR = Path("src/influencers")
+INFLUENCERS_DIR = influencers_dir()
 
 
 def _now() -> str:

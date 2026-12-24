@@ -1,21 +1,11 @@
-import json
-from pathlib import Path
 from typing import Any
-
-
-def _calendar_path(influencer_name: str) -> Path:
-    return Path(f"src/influencers/{influencer_name}/CALENDAR.json")
-
-
-def _entries(calendar: dict) -> list[dict]:
-    return [entry for day in calendar.values() for entry in day]
+from .content_calendar import calendar_path, entries, find_entry, load_calendar, save_calendar
 
 
 def set_block(influencer_name: str, content_id: str, check: str, reason: str | None) -> None:
     """Block the entry on behalf of `check`, or lift that check's block with `reason=None`."""
-    path = _calendar_path(influencer_name)
-    calendar = json.loads(path.read_text(encoding="utf-8"))
-    entry = next((e for e in _entries(calendar) if e["id"] == content_id), None)
+    calendar = load_calendar(influencer_name)
+    entry = find_entry(calendar, content_id)
     if entry is None:
         return
     blocked_by = entry.get("blocked_by", {})
@@ -29,14 +19,13 @@ def set_block(influencer_name: str, content_id: str, check: str, reason: str | N
         entry["blocked_by"] = blocked_by
     else:
         entry.pop("blocked_by", None)
-    path.write_text(json.dumps(calendar, indent=2), encoding="utf-8")
+    save_calendar(influencer_name, calendar)
 
 
 def blocked_entries(influencer_name: str) -> list[dict]:
-    path = _calendar_path(influencer_name)
-    if not path.exists():
+    if not calendar_path(influencer_name).exists():
         return []
-    return [e for e in _entries(json.loads(path.read_text(encoding="utf-8"))) if e.get("blocked_by")]
+    return [e for e in entries(load_calendar(influencer_name)) if e.get("blocked_by")]
 
 
 def _strings(value: Any):

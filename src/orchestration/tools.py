@@ -15,6 +15,7 @@ load_dotenv()
 
 from .state import OrchestratorState
 from ..agents.persona_summaries import stored_summary
+from ..paths import influencer_path
 
 Weekday = Literal["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 WEEKDAYS = list(get_args(Weekday))
@@ -276,7 +277,7 @@ class AgentTools:
     @staticmethod
     def call_response_engagement_agent(instruction: str, runtime: ToolRuntime[None, OrchestratorState]) -> str:
         "Delegate to the Engagement & Community department for the currently active influencer to get insights into how her content is performing online (e.g. recent media/Threads performance, engagement metrics). This only surfaces insights — it cannot be used to reply to audience comments, which is handled by a separate automated flow. `instruction` must state the concrete request. Requires an active influencer."
-        from ..agents.engagement_community.specialist_agent import response_engagement_agent
+        from ..agents.engagement_community.comments_management.specialist_agent import response_engagement_agent
 
         thread_id = runtime.config["configurable"]["thread_id"]
         result = response_engagement_agent.invoke({
@@ -297,7 +298,7 @@ class AgentTools:
         if summary is not None:
             return json.dumps(summary)
 
-        persona_path = f"src/influencers/{influencer_name}/{identity}.md"
+        persona_path = influencer_path(influencer_name, f"{identity}.md")
 
         with open(persona_path, "r", encoding="utf-8") as f:
             persona = f.read()

@@ -2,6 +2,7 @@ import threading
 from pathlib import Path
 
 from e2b import Sandbox
+from .....paths import influencer_path
 
 SANDBOX_CACHE: dict[str, Sandbox] = {}
 SANDBOX_CACHE_LOCK = threading.Lock()
@@ -25,6 +26,12 @@ def create_sandbox(thread_id: str) -> Sandbox:
         timeout=20*60,
         lifecycle={"on_timeout": "kill"},
         metadata={"video_creation_thread": thread_id},
+        envs={
+            "HYPERFRAMES_BROWSER_PATH": "/usr/bin/chromium",
+            "PUPPETEER_SKIP_DOWNLOAD": "true",
+            "HYPERFRAMES_NO_UPDATE_CHECK": "1",
+            "HYPERFRAMES_NO_TELEMETRY": "1",
+        }
     )
     with SANDBOX_CACHE_LOCK:
         SANDBOX_CACHE[sandbox.sandbox_id] = sandbox
@@ -58,7 +65,7 @@ def index_media_files(influencer_name: str) -> dict[str, list[Path]]:
     A brief names several files, so callers build this index once per brief and look
     each name up in it, instead of walking the folder once per file.
     """
-    root = Path(f"src/influencers/{influencer_name}")
+    root = influencer_path(influencer_name)
     index: dict[str, list[Path]] = {}
     if root.is_dir():
         for p in root.rglob("*"):

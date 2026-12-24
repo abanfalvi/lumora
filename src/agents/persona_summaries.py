@@ -1,10 +1,10 @@
 import json
-from pathlib import Path
 from typing import List, Literal
 
 from pydantic import BaseModel, Field
 
 from ..models import chat_model, fallback_models
+from ..paths import influencer_path
 
 Identity = Literal["CHARACTER", "PERSONALITY", "BACKSTORY"]
 
@@ -106,7 +106,7 @@ def read_persona(store, influencer_name: str, identity: Identity) -> str:
 
 
 def _persona_file(influencer_name: str, identity: Identity) -> str:
-    return Path(f"src/influencers/{influencer_name}/{identity}.md").read_text(encoding="utf-8")
+    return influencer_path(influencer_name, f"{identity}.md").read_text(encoding="utf-8")
 
 
 def summarize_persona(influencer_name: str, identity: Identity) -> dict:

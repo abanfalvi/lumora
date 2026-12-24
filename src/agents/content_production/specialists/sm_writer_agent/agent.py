@@ -5,14 +5,15 @@ from dotenv import load_dotenv
 from pathlib import Path
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import TodoListMiddleware, ToolCallLimitMiddleware, ModelFallbackMiddleware
+from langchain.agents.middleware import TodoListMiddleware, ToolCallLimitMiddleware, ModelFallbackMiddleware, ToolErrorMiddleware
 
 from .....models import chat_model, fallback_models
 from .....tracing import prompt_link, track, versioned_prompt
 from ....turn_guard import TurnGuard
 from ....send_backs import reset_send_backs
-from .tools import AgentTools
+from .tools import AgentTools, on_media_error
 from .state import ContentCreatorState
+from .heard_audio import drop_heard_audio
 from ...utils import checkpointer
 from .guardrails import consistency_check_guardrail, safe_output_guardrail, check_caption_consistency, open_review, close_review
 from .....memory_store import shared_memory_store
@@ -60,8 +61,14 @@ sm_content_writer_agent = create_agent(
         safe_output_guardrail,
         consistency_check_guardrail,
         check_caption_consistency,
+        drop_heard_audio,
         ToolCallLimitMiddleware(tool_name="generate_video", run_limit=2),
+        ToolCallLimitMiddleware(tool_name="lipsync_video_wth_audio", run_limit=2),
         TodoListMiddleware(),
+        ToolErrorMiddleware(
+            on_error=on_media_error,
+            tools=["generate_image", "edit_image", "generate_video", "generate_audio", "lipsync_video_wth_audio"],
+        ),
         model_fallback,
     ],
     name="sm_content_writer_agent",

@@ -52,6 +52,12 @@ cd frontend && npm run build
 uv run lumora                              # --port, --host, --reload are optional
 ```
 
+**Ingress port (optional).** Set `INGRESS_ENABLED=true` in `.env` to start a second port
+(`INGRESS_PORT`, default `8001`) that answers only inbound webhook routes (`/webhooks/...`) and
+returns 404 for everything else. Point a public tunnel or port forward at that port to receive
+webhooks (Meta, and future receivers) without exposing the app, sign-in, or API. Webhooks also
+stay reachable on the main port. Off by default.
+
 Creating an influencer in the web app only makes a project (a working name and an optional brief). The
 persona is designed in a chat, and the project is linked to the persona folder that the Character Design
 agent creates. Persona folders that already exist show up as projects automatically.
@@ -254,14 +260,14 @@ folder. Only the content writer loads them: it lists them and reads them on dema
   | Audio | voice previews and speech (Gemini TTS voices) |
   | Video | post videos |
 
-  Lip-sync (HeyGen Avatar 6 Turbo), the safety check (HeyGen Decision) and comment moderation (Mistral) use fixed models. **Refresh list** fetches OpenRouter's
+  Lip-sync (HeyGen Avatar 6 Turbo), the safety check (HeyGen Decision) and comment moderation (Liquid D1.2) use fixed models. **Refresh list** fetches OpenRouter's
   models with their input and output prices and offers each group only the ones that can do its job. The list
   and your choices are stored in `checkpoints/`.
 - **Tracing.** Every run is traced in Opik, including the image, video, speech and moderation calls made straight
   through provider SDKs. System prompts are registered as Opik prompt versions, so a trace shows which version ran.
   Setup is in [tracing.py](src/tracing.py).
 - **Usage and cost.** Every model call adds a line to `logs/token_usage.jsonl`: agent, department, thread, model,
-  tokens and cost in USD ([usage.py](src/usage.py)). `cost` is null where the provider reports no price (Mistral calls).
+  tokens and cost in USD ([usage.py](src/usage.py)). `cost` is null where a call reports no price.
 
 ## Project layout
 
@@ -286,3 +292,7 @@ frontend/                React + Vite web app (Lumora)
 
 Each agent folder holds its `SYSTEM_PROMPT.md`, `agent.py`, `tools.py` and `state.py`. Specialists may
 also have `guardrails.py` and a `skills/` folder.
+
+## Offline evals
+
+`python -m evals.run writer` or `video` scores the agents on fixed cases without touching app data. See [evals/README.md](evals/README.md).

@@ -83,6 +83,15 @@ def init_db() -> None:
                 agent_thread_id TEXT PRIMARY KEY,
                 audited_step INTEGER NOT NULL
             );
+            -- Webhook events already claimed, so a provider's redelivery of the
+            -- same event is not processed twice. Claims past the retention
+            -- window are pruned on the next claim.
+            CREATE TABLE IF NOT EXISTS webhook_events (
+                event_key TEXT PRIMARY KEY,
+                platform TEXT NOT NULL,
+                influencer TEXT NOT NULL,
+                received_at TEXT NOT NULL
+            );
             """
         )
     _initialized = True
@@ -156,6 +165,12 @@ def mark_delivered(job_id: int) -> None:
         conn.execute("UPDATE jobs SET delivered = 1 WHERE id = ?", (job_id,))
 
 
+def requeue_job(job_id: int) -> None:
+    """Put a failed job back to 'queued' for its scheduled retry."""
+    with connect() as conn:
+        conn.execute("UPDATE jobs SET status = 'queued' WHERE id = ? AND status = 'failed'", (job_id,))
+
+
 def fail_running_jobs(error: str) -> list[int]:
     """Mark jobs a previous consumer left 'running' as failed; returns their ids."""
     _ensure_init()
@@ -171,12 +186,13 @@ def fail_running_jobs(error: str) -> list[int]:
 def undelivered_jobs(interrupted_error: str, max_attempts: int) -> list[int]:
     """Finished jobs the chat still hasn't heard about: video jobs, and any job
     a worker restart cut off. Those already given up on are left alone. The
-    chat never hears about audits."""
+    chat never hears about audits or engagement events — the latter are
+    retried as jobs instead (interrupted_engagement_jobs)."""
     _ensure_init()
     with connect() as conn:
         rows = conn.execute(
             "SELECT id FROM jobs WHERE delivered = 0 AND attempts < ? AND status IN ('done', 'failed')"
-            " AND kind != 'audit' AND (kind = 'video_creator' OR error = ?) ORDER BY id",
+            " AND kind NOT IN ('audit', 'engagement_event') AND (kind = 'video_creator' OR error = ?) ORDER BY id",
             (max_attempts, interrupted_error),
         ).fetchall()
         return [row["id"] for row in rows]
@@ -384,3 +400,49 @@ def delete_chat_audit(chat_id: int) -> None:
             (chat_id,),
         )
         conn.execute("DELETE FROM audits WHERE chat_id = ?", (chat_id,))
+
+
+# ---------- webhook events ----------
+
+WEBHOOK_EVENT_TTL_DAYS = 7  # providers redeliver within hours; a week is far beyond that
+
+
+def _days_ago(days: int) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+
+def claim_event(event_key: str, platform: str, influencer: str) -> bool:
+    """Record a webhook event as seen. Returns False when it was already claimed.
+    Also prunes claims past the retention window."""
+    _ensure_init()
+    with connect() as conn:
+        conn.execute(
+            "DELETE FROM webhook_events WHERE received_at < ?", (_days_ago(WEBHOOK_EVENT_TTL_DAYS),)
+        )
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO webhook_events (event_key, platform, influencer, received_at)"
+            " VALUES (?, ?, ?, ?)",
+            (event_key, platform, influencer, _now()),
+        )
+        return cur.rowcount == 1
+
+
+def release_event(event_key: str) -> None:
+    """Drop a claim whose queueing failed, so the provider's redelivery can retry."""
+    _ensure_init()
+    with connect() as conn:
+        conn.execute("DELETE FROM webhook_events WHERE event_key = ?", (event_key,))
+
+
+def interrupted_engagement_jobs(interrupted_error: str, max_attempts: int) -> list[int]:
+    """Engagement events a worker restart cut off, ready to be retried as jobs."""
+    _ensure_init()
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id FROM jobs WHERE kind = 'engagement_event' AND status = 'failed' AND error = ?"
+            " AND attempts < ? ORDER BY id",
+            (interrupted_error, max_attempts),
+        ).fetchall()
+        return [row["id"] for row in rows]

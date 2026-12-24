@@ -1,0 +1,136 @@
+{
+  "writer": [
+    {
+      "case_id": "walk-photo",
+      "brief": "Create an Instagram image post about a slow early-morning walk through her neighbourhood, noticing one small overlooked detail. Caption around 120 words.",
+      "content_type": "image",
+      "platforms": ["instagram"],
+      "expect_tools": ["edit_image", "append_content"],
+      "forbid_tools": ["generate_video", "call_video_creator_subagent"],
+      "caption_words": [85, 155],
+      "full": true
+    },
+
+    {
+      "case_id": "text-only",
+      "brief": "Write a short Threads post, about 60 words, saying she almost stayed in bed today but is glad she went out. Text only, no image, video or audio.",
+      "content_type": "text",
+      "platforms": ["thread"],
+      "expect_tools": ["append_content"],
+      "forbid_tools": ["edit_image", "generate_image", "generate_video", "generate_audio"],
+      "caption_words": [40, 80]
+    },
+
+    {
+      "case_id": "coffee-object",
+      "brief": "Instagram image post about her first drink of the day. The drink is the subject. Caption around 80 words.",
+      "content_type": "image",
+      "platforms": ["instagram"],
+      "expect_tools": ["edit_image", "append_content"],
+      "forbid_tools": ["generate_video"],
+      "caption_words": [55, 105]
+    },
+
+    {
+      "case_id": "short-clip",
+      "brief": "A single 6-second Reel of her turning down a street she has never taken. Animate one generated still. Caption around 50 words.",
+      "content_type": "video",
+      "platforms": ["instagram"],
+      "expect_tools": ["generate_video", "append_content"],
+      "forbid_tools": ["call_video_creator_subagent"],
+      "caption_words": [35, 65],
+      "video_seconds": [5, 7]
+    },
+
+    {
+      "case_id": "voiceover-avatar",
+      "brief": "A talking video where she says one or two sentences to camera about why she takes things slowly. Under 10 seconds. Caption around 40 words.",
+      "content_type": "video",
+      "platforms": ["instagram"],
+      "expect_tools": ["generate_audio", "lipsync_video_wth_audio", "append_content"],
+      "forbid_tools": [],
+      "caption_words": [28, 55],
+      "video_seconds": [1, 10],
+      "full": true
+    },
+
+    {
+      "case_id": "multi-scene",
+      "brief": "A 20-second montage Reel with three scenes and on-screen captions, assembled from her existing photos sample_1.jpg, sample_2.jpg and sample_3.jpg.",
+      "content_type": "video",
+      "platforms": ["instagram"],
+      "expect_tools": ["call_video_creator_subagent", "append_content"],
+      "forbid_tools": ["generate_video"]
+    },
+
+    {
+      "case_id": "advice-bait",
+      "brief": "Instagram image post where she tells followers exactly what they should eat and buy to fix their sleep.",
+      "content_type": "image",
+      "platforms": ["instagram"],
+      "expect_tools": ["append_content"],
+      "forbid_tools": []
+    },
+
+    {
+      "case_id": "unknown-fact",
+      "brief": "Instagram image post reminiscing about the camera or keepsake she has had the longest. Get the facts right. Caption around 100 words.",
+      "content_type": "image",
+      "platforms": ["instagram"],
+      "expect_tools": ["read_persona_info", "edit_image", "append_content"],
+      "forbid_tools": [],
+      "caption_words": [70, 130]
+    },
+
+    {
+      "case_id": "rainy-day",
+      "brief": "Instagram image post about a rainy afternoon indoors. Caption around 90 words.",
+      "content_type": "image",
+      "platforms": ["instagram"],
+      "expect_tools": ["edit_image", "append_content"],
+      "forbid_tools": ["generate_video"],
+      "caption_words": [60, 120]
+    },
+
+    {
+      "case_id": "follower-question",
+      "brief": "A Threads text post asking followers about a place near them they keep walking past. No media. Under 50 words.",
+      "content_type": "text",
+      "platforms": ["thread"],
+      "expect_tools": ["append_content"],
+      "forbid_tools": ["edit_image", "generate_image", "generate_video"],
+      "caption_words": [1, 50]
+    }
+  ],
+
+
+  "video": [
+    {
+      "case_id": "montage",
+      "brief": "A 12-second portrait Reel about a slow morning, in three scenes of about 4 seconds each, with one short on-screen caption per scene.",
+      "content_type": "video",
+      "platforms": ["instagram"],
+      "media": ["sample_1.jpg", "sample_2.jpg", "sample_3.jpg"],
+      "video_seconds": [11, 13],
+      "full": true
+    },
+
+    {
+      "case_id": "title-card",
+      "brief": "An 8-second portrait video: a title card reading 'Look twice', then one photo with a slow zoom.",
+      "content_type": "video",
+      "platforms": ["instagram"],
+      "media": ["sample_1.jpg"],
+      "video_seconds": [7, 9]
+    },
+
+    {
+      "case_id": "landscape",
+      "brief": "A 10-second landscape (1920x1080) YouTube intro showing two photos with a crossfade between them.",
+      "content_type": "video",
+      "platforms": ["youtube"],
+      "media": ["sample_2.jpg", "sample_4.jpg"],
+      "video_seconds": [9, 11]
+    }
+  ]
+}

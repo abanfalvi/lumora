@@ -3,25 +3,30 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langchain_core.messages import ToolMessage, HumanMessage, AIMessage, RemoveMessage
 from langchain_core.messages.utils import get_buffer_string
 from langchain.tools import tool, ToolRuntime
+from langchain.agents.middleware.types import ToolCallRequest
 
-import wave, io, os, base64, time, json
+import wave, io, os, base64, time
 from dotenv import load_dotenv
 from typing import List, Literal
 from openrouter import OpenRouter, utils
+from openrouter.errors import NoResponseError, OpenRouterError
 import fal_client
+import httpx
 from datetime import datetime
-from pathlib import Path
 from pydantic import BaseModel, Field
 
 from ...blocked import set_block
+from ...content_calendar import calendar_path, find_entry, load_calendar, save_calendar
 from ...utils import FileEditingTools
 from ....skill_loading import SkillLoadingTools
 from ....persona_summaries import read_persona
 from .state import ContentCreatorState
 from .utils import find_media_file, index_media_files
+from .....media import save_jpeg
 from .....models import LIPSYNC_MODEL, chat_model, model_for
 from .....cancellation import raise_if_stopped
 from .....usage import tracked_call
+from .....paths import influencer_path
 
 load_dotenv()
 
@@ -109,22 +114,17 @@ def _summarize_messages(messages_to_summarize: list) -> str:
     return response.content if isinstance(response.content, str) else str(response.content)
 
 def update_calendar(influencer_name: str, aim: Literal["append", "edit"], content_id: str, to_replace: str = "", replace_with: str = "", caption_text: str = "", is_caption: bool = True, url: str = "") -> None:
-    with open(f"src/influencers/{influencer_name}/CALENDAR.json", "r", encoding="utf-8") as f:
-        calendar = json.loads(f.read())
-    entry = [post for _, e in calendar.items() for post in e if post["id"] == content_id]
+    calendar = load_calendar(influencer_name)
+    entry = find_entry(calendar, content_id)
     if is_caption:
         if aim == "edit":
-            entry[0]['caption'] = entry[0]['caption'].replace(to_replace, replace_with)
+            entry['caption'] = entry['caption'].replace(to_replace, replace_with)
         else:
-            entry[0]['caption'] = caption_text
+            entry['caption'] = caption_text
     else:
-        entry[0]['asset_links'].append(url)
+        entry['asset_links'].append(url)
 
-    with open(f"src/influencers/{influencer_name}/CALENDAR.json", "w", encoding="utf-8") as f:
-        json.dump(calendar, f, indent=2)
-
-    return None
-
+    save_calendar(influencer_name, calendar)
 
 def _create_image(name: str, prompt: str, path: str, reference_urls: list[str]) -> str:
     "Make a JPEG with the image model, edited from the reference images if there are any. Saves it to `path` and returns its hosted URL."
@@ -141,8 +141,7 @@ def _create_image(name: str, prompt: str, path: str, reference_urls: list[str]) 
             timeout_ms=90000,
             retries=utils.RetryConfig("backoff", utils.BackoffStrategy(500, 5000, 1.5, 30000), False),
         ), prompt=prompt)
-    with open(path, "wb") as f:
-        f.write(base64.b64decode(res.data[0].b64_json))
+    save_jpeg(base64.b64decode(res.data[0].b64_json), path)
     return fal_client.upload_file(path)
 
 
@@ -157,14 +156,29 @@ def _wait_for_video(open_router: OpenRouter, job, retries, max_attempts: int = 3
     return job
 
 
+class MediaError(RuntimeError):
+    """A media tool could not produce its file, for a reason the agent can act on."""
+
+
+def on_media_error(exc: Exception, request: ToolCallRequest) -> str | None:
+    """Hand a provider's failure back to the agent instead of ending the run. Anything else still raises."""
+    if not isinstance(exc, (MediaError, OpenRouterError, NoResponseError, fal_client.FalClientError, httpx.HTTPError)):
+        return None
+    return (
+        f"`{request.tool_call['name']}` failed: {exc}\n"
+        "Do not repeat the same call unchanged more than once. If it keeps failing, finish the post "
+        "without this asset and say in your response what failed."
+    )
+
+
 class AgentTools:
 
     @tool
     @staticmethod
     def generate_image(prompt: str, filename: str, runtime: ToolRuntime[None, ContentCreatorState]) -> Command:
-        "Generate an image from a text prompt via OpenRouter and save it as '{filename}.jpg' under the influencer's social_contents/images folder. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the image for you to inspect and stores its hosted URL in state as img_url."
+        "Generate an image from a text prompt via OpenRouter and save it as '{filename}.jpg' under the influencer's social_contents/images folder. Its hosted URL is recorded on the current CALENDAR.json entry automatically. Returns the image for you to inspect and stores its hosted URL in state as img_url."
         influencer_name = runtime.state.get("influencer_name")
-        full_output_path = f"src/influencers/{influencer_name}/social_contents/images"
+        full_output_path = influencer_path(influencer_name, "social_contents", "images")
         os.makedirs(full_output_path, exist_ok=True)
         today = datetime.now().strftime("%Y%m%d_%H%M%S")
         img_url = _create_image("image.generate", prompt, f"{full_output_path}/{today}_{filename}.jpg", [])
@@ -191,18 +205,18 @@ class AgentTools:
     @tool
     @staticmethod
     def edit_image(prompt: str, filename: str, runtime: ToolRuntime[None, ContentCreatorState]) -> Command:
-        "Edit an image per the given prompt, grounded against the influencer's most recently generated images (or, if none exist yet, her locked reference photos), and save the result as '{filename}.jpg' under the influencer's social_contents/images folder. Reference images are fetched automatically — no other tool call needed first. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the edited image for you to inspect and updates its hosted URL in state as img_url."
+        "Edit an image per the given prompt, grounded against the influencer's most recently generated images (or, if none exist yet, her locked reference photos), and save the result as '{filename}.jpg' under the influencer's social_contents/images folder. Reference images are fetched automatically — no other tool call needed first. Its hosted URL is recorded on the current CALENDAR.json entry automatically. Returns the edited image for you to inspect and updates its hosted URL in state as img_url."
         influencer_name = runtime.state.get("influencer_name")
-        prev_images_folder = f"src/influencers/{influencer_name}/social_contents/images"
+        prev_images_folder = influencer_path(influencer_name, "social_contents", "images")
         image_urls = []
         os.makedirs(prev_images_folder, exist_ok=True)
-        if Path(prev_images_folder).exists():
+        if prev_images_folder.exists():
             # Retrieve the last three images for the agent
-            history_files = sorted(Path(prev_images_folder).glob("*.jpg"))[-3:]
+            history_files = sorted(prev_images_folder.glob("*.jpg"))[-3:]
             [image_urls.append(fal_client.upload_file(file)) for file in history_files]
 
-        sample_images_folder = f"src/influencers/{influencer_name}/img"
-        history_files = sorted(Path(sample_images_folder).glob("*.jpg"))[:3]
+        sample_images_folder = influencer_path(influencer_name, "img")
+        history_files = sorted(sample_images_folder.glob("*.jpg"))[:3]
         [image_urls.append(fal_client.upload_file(file)) for file in history_files]
 
         today = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -229,10 +243,11 @@ class AgentTools:
     @tool
     @staticmethod
     def generate_video(prompt: str, filename: str, duration: int, runtime: ToolRuntime[None, ContentCreatorState], from_image: bool = False) -> Command:
-        "Generate a short video from a text prompt via OpenRouter and save it as '{filename}.mp4' under the influencer's social_contents/videos folder. Set from_image=True to animate the most recently generated image (img_url in state) as the video's first frame instead of generating from text alone. duration is in seconds and capped at 10. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the video for you to inspect and stores its hosted URL in state as video_url."
-        assert duration <= 10, "Duration must be max 10 seconds long"
+        "Generate a short video from a text prompt via OpenRouter and save it as '{filename}.mp4' under the influencer's social_contents/videos folder. Set from_image=True to animate the most recently generated image (img_url in state) as the video's first frame instead of generating from text alone. duration is in seconds and capped at 10. Its hosted URL is recorded on the current CALENDAR.json entry automatically. Returns the video for you to inspect and stores its hosted URL in state as video_url."
+        if duration <= 10:
+            raise MediaError("Duration must be max 10 seconds long")
         influencer_name = runtime.state.get("influencer_name")
-        full_output_path = f"src/influencers/{influencer_name}/social_contents/videos"
+        full_output_path = influencer_path(influencer_name, "social_contents", "videos")
         os.makedirs(full_output_path, exist_ok=True)
         retries = utils.RetryConfig("backoff", utils.BackoffStrategy(500, 5000, 1.5, 30000), False)
         today = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -261,7 +276,7 @@ class AgentTools:
             job = tracked_call("video.generate", model, run_video_job, prompt=prompt)
 
             if job.status != "completed":
-                raise RuntimeError(f"Video generation for '{filename}' did not complete (status: {job.status}, error: {job.error})")
+                raise MediaError(f"Video generation for '{filename}' did not complete (status: {job.status}, error: {job.error})")
 
             video_res = open_router.video_generation.get_video_content(job_id=job.id, timeout_ms=60000, retries=retries)
             video_res.read()
@@ -294,9 +309,9 @@ class AgentTools:
     @tool
     @staticmethod
     def generate_audio(speech_input: str, filename: str, runtime: ToolRuntime[None, ContentCreatorState]) -> Command:
-        "Generate a speech clip for the given text using the influencer's selected voice (voice_name in state) via Gemini TTS, and save it as '{filename}.wav' under the influencer's social_contents/audio folder. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the audio for you to listen to and stores its hosted URL and duration in state as audio_url and audio_duration."
+        "Generate a speech clip for the given text using the influencer's selected voice (voice_name in state) via Gemini TTS, and save it as '{filename}.wav' under the influencer's social_contents/audio folder. Its hosted URL is recorded on the current CALENDAR.json entry automatically. Returns the audio for you to listen to and stores its hosted URL and duration in state as audio_url and audio_duration."
         influencer_name = runtime.state.get("influencer_name")
-        full_output_path = f"src/influencers/{influencer_name}/social_contents/audio"
+        full_output_path = influencer_path(influencer_name, "social_contents", "audio")
         os.makedirs(full_output_path, exist_ok=True)
         today = datetime.now().strftime("%Y%m%d_%H%M%S")
         with OpenRouter(
@@ -319,7 +334,7 @@ class AgentTools:
             with open(f"{full_output_path}/{today}_{filename}.wav", "wb") as f:
                 f.write(wav_bytes)
 
-            # audio_b64 = base64.b64encode(wav_bytes).decode("utf-8")
+            audio_b64 = base64.b64encode(wav_bytes).decode("utf-8")
 
         audio_url = fal_client.upload_file(f"{full_output_path}/{today}_{filename}.wav")
 
@@ -331,8 +346,8 @@ class AgentTools:
                         {"type": "text", "text": f"The generated speech ({full_output_path}) is the following:"},
                         {
                             "type": "audio",
-                            "url": audio_url,
-                            "mime_type": "wav",
+                            "base64": audio_b64,
+                            "mime_type": "audio/wav",
                         },
                     ]),
                 ],
@@ -344,23 +359,20 @@ class AgentTools:
     @tool
     @staticmethod
     def lipsync_video_wth_audio(filename: str, runtime: ToolRuntime[None, ContentCreatorState]) -> Command:
-        "Make a talking-avatar video from the most recently generated audio (audio_url in state) and the most recently generated video (video_url in state) — or, if no video exists yet, the most recently generated image (img_url in state) — so the person speaks the audio, and save the result as '{filename}.mp4' under the influencer's social_contents/lipsynced folder. The result is a new clip as long as the audio, not the original footage re-timed. content_id is the CALENDAR.json entry this asset belongs to — its hosted URL is recorded there automatically. Returns the synced video for you to inspect and stores its hosted URL in state as lipsynced."
+        "Make a talking-avatar video from the most recently generated audio (audio_url in state) and the most recently generated image (img_url in state) — a generated video is never used as the input — so the person speaks the audio, and save the result as '{filename}.mp4' under the influencer's social_contents/lipsynced folder. The result is a new clip as long as the audio, not the original footage re-timed. Its hosted URL is recorded on the current CALENDAR.json entry automatically. Returns the synced video for you to inspect and stores its hosted URL in state as lipsynced."
         influencer_name = runtime.state.get("influencer_name")
-        full_output_path = f"src/influencers/{influencer_name}/social_contents/lipsynced"
+        full_output_path = influencer_path(influencer_name, "social_contents", "lipsynced")
         os.makedirs(full_output_path, exist_ok=True)
         today = datetime.now().strftime("%Y%m%d_%H%M%S")
 
         audio_url = runtime.state.get("audio_url")
-        video_url = runtime.state.get("video_url")
         img_urls = runtime.state.get("img_url")
         if not audio_url:
-            raise RuntimeError("There is no audio to lip-sync to yet. Call generate_audio first.")
-        if video_url:
-            visual = {"type": "video_url", "video_url": {"url": video_url}}
-        elif img_urls:
-            visual = {"type": "image_url", "image_url": {"url": img_urls[-1]}}
-        else:
-            raise RuntimeError("There is no video or image to animate yet. Call generate_video or generate_image first.")
+            raise MediaError("There is no audio to lip-sync to yet. Call generate_audio first.")
+        if not img_urls:
+            raise MediaError("There is no image to animate yet. Call edit_image or generate_image first.")
+        # A video as the reference is refused for realistic people, so the still is the only input.
+        visual = {"type": "image_url", "image_url": {"url": img_urls[-1]}}
 
         retries = utils.RetryConfig("backoff", utils.BackoffStrategy(500, 5000, 1.5, 30000), False)
         with OpenRouter(api_key=os.getenv("OPENROUTER_API_KEY", "")) as open_router:
@@ -377,7 +389,7 @@ class AgentTools:
             job = tracked_call("video.lipsync", LIPSYNC_MODEL, run_avatar_job)
 
             if job.status != "completed":
-                raise RuntimeError(f"Lipsync for '{filename}' did not complete (status: {job.status}, error: {job.error})")
+                raise MediaError(f"Lipsync for '{filename}' did not complete (status: {job.status}, error: {job.error})")
 
             video_res = open_router.video_generation.get_video_content(job_id=job.id, timeout_ms=60000, retries=retries)
             video_res.read()
@@ -423,9 +435,8 @@ class AgentTools:
                 + "\nFix the filenames and call call_video_creator_subagent again."
             )
         content_id = runtime.state.get("content_id")
-        calendar_path = Path(f"src/influencers/{influencer_name}/CALENDAR.json")
-        calendar = json.loads(calendar_path.read_text(encoding="utf-8")) if calendar_path.exists() else {}
-        if not any(post["id"] == content_id for day in calendar.values() for post in day):
+        calendar = load_calendar(influencer_name) if calendar_path(influencer_name).exists() else {}
+        if find_entry(calendar, content_id) is None:
             return (
                 f"No calendar entry {content_id!r} exists, so the video could not be attached to a post. "
                 "No job was started; say so in your response."
@@ -467,35 +478,35 @@ class AgentTools:
     def read_captions(runtime: ToolRuntime[None, ContentCreatorState]) -> str:
         "Read the influencer's CAPTION.md file content"
         influencer_name = runtime.state.get("influencer_name")
-        influencer_folder = f"src/influencers/{influencer_name}/social_contents"
+        influencer_folder = influencer_path(influencer_name, "social_contents")
         os.makedirs(influencer_folder, exist_ok=True)
         try:
-            return FileEditingTools.read_file(f"{influencer_folder}/CAPTION.md")
+            return FileEditingTools.read_file(influencer_folder / "CAPTION.md")
         except:
-            with open(f"{influencer_folder}/CAPTION.md", "w") as f:
+            with open(influencer_folder / "CAPTION.md", "w") as f:
                 f.write("")
-            return FileEditingTools.read_file(f"{influencer_folder}/CAPTION.md")
+            return FileEditingTools.read_file(influencer_folder / "CAPTION.md")
 
     @tool
     @staticmethod
     def append_content(content: str, runtime: ToolRuntime[None, ContentCreatorState]) -> str:
         "Append new content to the end of the influencer's CAPTION.md file."
         influencer_name = runtime.state.get("influencer_name")
-        influencer_folder = f"src/influencers/{influencer_name}/social_contents"
+        influencer_folder = influencer_path(influencer_name, "social_contents")
         update_calendar(
             influencer_name,
             "append",
             runtime.state.get("content_id"),
             caption_text=content
         )
-        return FileEditingTools.append_filecontent(content, filepath=f"{influencer_folder}/CAPTION.md")
+        return FileEditingTools.append_filecontent(content, filepath=influencer_folder / "CAPTION.md")
 
     @tool
     @staticmethod
     def edit_captions(to_replace: str, replace_with: str, runtime: ToolRuntime[None, ContentCreatorState]) -> str:
         "Replace an exact snippet of text in the influencer's CAPTION.md file with new text"
         influencer_name = runtime.state.get("influencer_name")
-        influencer_folder = f"src/influencers/{influencer_name}/social_contents"
+        influencer_folder = influencer_path(influencer_name, "social_contents")
         update_calendar(
             influencer_name,
             "edit",
@@ -503,7 +514,7 @@ class AgentTools:
             to_replace,
             replace_with
         )
-        return FileEditingTools.edit_filecontent(to_replace, replace_with, filepath=f"{influencer_folder}/CAPTION.md")
+        return FileEditingTools.edit_filecontent(to_replace, replace_with, filepath=influencer_folder / "CAPTION.md")
 
     @tool
     @staticmethod

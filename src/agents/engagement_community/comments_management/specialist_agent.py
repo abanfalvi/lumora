@@ -1,6 +1,3 @@
-# Content Strategist Agent
-# Aim: Design the content calendar to follow
-
 from dotenv import load_dotenv
 from pathlib import Path
 from typing import Callable
@@ -9,15 +6,16 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import ToolCallLimitMiddleware, wrap_model_call, ModelFallbackMiddleware
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 
-from ...models import chat_model, fallback_models
-from ...tracing import prompt_link, track, versioned_prompt
-from ..turn_guard import TurnGuard
+from ....models import chat_model, fallback_models
+from ....tracing import prompt_link, track, versioned_prompt
+from ...turn_guard import TurnGuard
 from .tools import AgentTools
 from .state import EngagementState
 from .guardrails import moderate_reply
-from .utils import checkpointer
-from ..persona_summaries import stored_summary
-from ...memory_store import shared_memory_store
+from ..utils import checkpointer
+from ...persona_summaries import stored_summary
+from ....memory_store import shared_memory_store
+from ....paths import influencer_path
 
 load_dotenv()
 
@@ -72,7 +70,7 @@ def extend_system_prompt_config(
     persona = []
     for identity in ("PERSONALITY", "BACKSTORY"):
         summary = stored_summary(shared_memory_store, influencer_name, identity)
-        path = Path(f"src/influencers/{influencer_name}/{identity}.md")
+        path = influencer_path(influencer_name, f"{identity}.md")
         if summary:
             persona.append(str(summary))
         elif path.exists():

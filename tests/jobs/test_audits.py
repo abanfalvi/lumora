@@ -168,7 +168,6 @@ class Auditor(type(scripted())):
 
 @pytest.fixture
 def specialists(tmp_path, monkeypatch):
-    monkeypatch.setenv("MISTRAL_API_KEY", "test")
     from src.agents.content_production import utils as content_utils
     from src.agents.content_production.specialists.content_strategist_agent import agent as strategist
     from src.agents.content_production.specialists.sm_writer_agent import agent as writer

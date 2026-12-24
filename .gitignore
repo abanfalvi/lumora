@@ -52,3 +52,6 @@ Thumbs.db
 assets/PROJECT.md
 # Local planning docs
 /plans
+
+# Eval run output
+/evals/results

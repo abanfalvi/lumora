@@ -9,8 +9,7 @@ import pytest
     "src.auditor.agent",
     "src.agents.persona_identity.persona_workflow",
     "src.agents.content_production.manager.agent",
-    "src.agents.engagement_community.specialist_agent",
+    "src.agents.engagement_community.comments_management.specialist_agent",
 ])
-def test_agent_module_imports(module, monkeypatch):
-    monkeypatch.setenv("MISTRAL_API_KEY", "test")
+def test_agent_module_imports(module):
     importlib.import_module(module)

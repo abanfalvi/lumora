@@ -1,6 +1,5 @@
 import frontmatter, os, json
 from typing import Any
-from pathlib import Path
 from json import JSONDecodeError
 import sqlite3
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -11,6 +10,7 @@ from langchain.agents.middleware.types import ToolCallRequest
 
 from ..persona_summaries import stored_summary
 from ..send_backs import SendBackState, send_back
+from ...paths import influencer_path, influencers_dir
 
 conn = sqlite3.connect("./checkpoints/persona_identity.db", check_same_thread=False)
 checkpointer = SqliteSaver(conn)
@@ -25,7 +25,7 @@ def verify_artifact(state: SendBackState, runtime: Runtime) -> None | dict[str, 
     """Send the specialist back until its persona file exists and has content, a few times at most."""
     influencer_name = state.get("influencer_name")
     artifact = state.get("artifact")
-    path = Path(f"src/influencers/{influencer_name}/{artifact}.md")
+    path = influencer_path(influencer_name, f"{artifact}.md")
     if path.exists() and path.read_text(encoding="utf-8").strip():
         return None
     retry = send_back(state, "artifact", (
@@ -76,12 +76,12 @@ def check_previous_influencers_persona(current_influencer: str | None, store) ->
     namespace read_persona_info populates) rather than re-reading full .md
     files, so a new persona can be checked for overlap without flooding
     context with entire character bibles."""
-    influencers_dir = Path("src/influencers")
-    if not influencers_dir.exists():
+    root = influencers_dir()
+    if not root.exists():
         return "No other influencers exist yet — nothing to compare against."
 
     others = sorted(
-        p.name for p in influencers_dir.iterdir()
+        p.name for p in root.iterdir()
         if p.is_dir() and p.name != current_influencer
     )
     if not others:

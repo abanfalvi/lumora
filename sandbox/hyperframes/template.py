@@ -42,4 +42,7 @@ template = (
     # the default runtime user of the node base image — if you later switch
     # the runtime user, re-run this warm-up as that user.
     .run_cmd(["hyperframes --version", "hyperframes doctor || true"])
+    # Compositions animate with GSAP and may not fetch it while rendering, so it ships
+    # in the image. render_video copies it into the project (GSAP_PATH there).
+    .npm_install("gsap@3", g=True)
 )

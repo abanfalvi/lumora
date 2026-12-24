@@ -112,7 +112,7 @@ GROUPS: dict[Group, ModelGroup] = {
 SAFETY_MODEL = "heygen/heygen-decision-1-turbo"
 ROUTER_MODEL = "respan/span-02"
 LIPSYNC_MODEL = "heygen/heygen-avatar-6-turbo"  # talking avatar from audio + image/video, via OpenRouter
-PROMPT_GUARD = "mistral-moderation-2603"  # via Mistral
+MODERATION_MODEL = "liquid/d1.2"  # comment-reply moderation, via OpenRouter
 VIDEO_CREATOR_MODEL = "minimax/minimax-m3.1-flash"
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "checkpoints"

@@ -11,6 +11,7 @@ from .state import ManagerState, HandOffContract
 from ..blocked import blocked_entries
 from ..specialists.content_strategist_agent.agent import content_strategist_agent
 from ..specialists.sm_writer_agent.agent import sm_content_writer_agent
+from ....paths import influencer_path
 
 _calendar_lock = threading.Lock()
 
@@ -60,8 +61,8 @@ class ManagerTools:
     def read_content_calendar(runtime: ToolRuntime[None, ManagerState]) -> Tuple[str, str]:
         "Read the influencer's full CALENDAR.json so you can see what's already planned, in progress, or posted before delegating work or answering questions about the schedule."
         influencer_name = runtime.state.get("influencer_name")
-        influencer_folder = f"src/influencers/{influencer_name}"
-        with open(f"{influencer_folder}/CALENDAR.json", "r", encoding="utf-8") as f:
+        influencer_folder = influencer_path(influencer_name)
+        with open(influencer_folder / "CALENDAR.json", "r", encoding="utf-8") as f:
             content_calendar = json.load(f)
         content_calendar = "\n\n".join(
             f"{d}:\n" + "\n".join(
@@ -79,7 +80,7 @@ class ManagerTools:
     def mark_posted(content_id: str, date: str, runtime: ToolRuntime[None, ManagerState]):
         "Mark the calendar entry with the given id, under the given date, as POSTED"
         influencer_name = runtime.state.get("influencer_name")
-        calendar_path = f"src/influencers/{influencer_name}/CALENDAR.json"
+        calendar_path = influencer_path(influencer_name, "CALENDAR.json")
 
         if any(entry["id"] == content_id for entry in blocked_entries(influencer_name)):
             return Command(update={"messages": [ToolMessage(

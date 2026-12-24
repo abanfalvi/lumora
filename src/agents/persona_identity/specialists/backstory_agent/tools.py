@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 
 from ...utils import FileEditingTools, check_previous_influencers_persona
 from .state import BackstoryState
+from .....paths import influencer_path
 
 load_dotenv()
 
@@ -14,27 +15,27 @@ class AgentTools:
     def read_influencer_backstory(runtime: ToolRuntime[None, BackstoryState]) -> str:
         "Read the influencer's BACKSTORY.md file content"
         influencer_name = runtime.state.get("influencer_name")
-        influencer_folder = f"src/influencers/{influencer_name}"
+        influencer_folder = influencer_path(influencer_name)
         if influencer_name:
-            return FileEditingTools.read_file(f"src/influencers/{influencer_name}/BACKSTORY.md")
+            return FileEditingTools.read_file(influencer_path(influencer_name, "BACKSTORY.md"))
         else:
-            with open(f"{influencer_folder}/BACKSTORY.md", "w") as f:
+            with open(influencer_folder / "BACKSTORY.md", "w") as f:
                 f.write("")
-            return FileEditingTools.read_file(f"src/influencers/{influencer_name}/BACKSTORY.md")
+            return FileEditingTools.read_file(influencer_path(influencer_name, "BACKSTORY.md"))
 
     @tool
     @staticmethod
     def append_content(content: str, runtime: ToolRuntime[None, BackstoryState]) -> str:
         "Append new content to the end of the influencer's BACKSTORY.md file"
         influencer_name = runtime.state.get("influencer_name")
-        return FileEditingTools.append_filecontent(content, filepath=f"src/influencers/{influencer_name}/BACKSTORY.md")
+        return FileEditingTools.append_filecontent(content, filepath=influencer_path(influencer_name, "BACKSTORY.md"))
 
     @tool
     @staticmethod
     def edit_influencer_backstory(to_replace: str, replace_with: str, runtime: ToolRuntime[None, BackstoryState]) -> str:
         "Replace an exact snippet of text in the influencer's BACKSTORY.md file with new text"
         influencer_name = runtime.state.get("influencer_name")
-        return FileEditingTools.edit_filecontent(to_replace, replace_with, filepath=f"src/influencers/{influencer_name}/BACKSTORY.md")
+        return FileEditingTools.edit_filecontent(to_replace, replace_with, filepath=influencer_path(influencer_name, "BACKSTORY.md"))
 
     @tool
     @staticmethod

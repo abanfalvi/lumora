@@ -19,11 +19,13 @@ from .utils import checkpointer, llm_structured_retry_loop
 from .workflow_state import PersonaWorkflowState
 from ..persona_summaries import summarize_persona
 from ...models import ROUTER_MODEL, chat_model, fallback_models, model_for
+from ...media import save_jpeg
 from ...memory_store import shared_memory_store
 from ...tracing import track
 from ...usage import tracked_call
 
 from langgraph.graph import StateGraph, START, END
+from ...paths import influencer_path
 
 load_dotenv()
 
@@ -99,7 +101,7 @@ def call_specialist_agent(agent: Literal["backstory_agent", "personality_agent",
         return character_result["messages"][-1].content, character_result.get("influencer_name")
 
 def generate_sample_images(prompts: List[str], influencer_name: str) -> None:
-    full_output_path = f"src/influencers/{influencer_name}/img"
+    full_output_path = influencer_path(influencer_name, "img")
     os.makedirs(full_output_path, exist_ok=True)
     with OpenRouter(api_key=os.getenv("OPENROUTER_API_KEY", "")) as open_router:
         for idx, prompt in enumerate(prompts):
@@ -113,9 +115,7 @@ def generate_sample_images(prompts: List[str], influencer_name: str) -> None:
                 timeout_ms=60000,
                 retries=utils.RetryConfig("backoff", utils.BackoffStrategy(500, 5000, 1.5, 30000), False),
             ), prompt=prompt)
-            image_bytes = base64.b64decode(res.data[0].b64_json)
-            with open(f"{full_output_path}/sample_{idx+1}.jpg", "wb") as f:
-                f.write(image_bytes)
+            save_jpeg(base64.b64decode(res.data[0].b64_json), f"{full_output_path}/sample_{idx+1}.jpg")
 
 def gen_image_node(state: PersonaWorkflowState) -> dict:
     prompt_gen_model = chat_model("everyday", temperature=0.5)
@@ -137,7 +137,7 @@ def call_character_design_agent_node(state: PersonaWorkflowState, *, config: Run
     human_feedback = (state.get("rejections") or {}).get("CHARACTER", "")
     _, influencer_name = call_specialist_agent("character_design_agent", prompt, thread_id, feedback=human_feedback)
     influencer_name = influencer_name.strip().lower().replace(" ", "_")
-    with open(f"src/influencers/{influencer_name}/CHARACTER.md", "r", encoding="utf-8") as f:
+    with open(influencer_path(influencer_name, "CHARACTER.md"), "r", encoding="utf-8") as f:
         character_description = f.read()
     return {"influencer_name": influencer_name, "character": character_description}
 
@@ -148,7 +148,7 @@ def call_personality_agent_node(state: PersonaWorkflowState, *, config: Runnable
     prompt = "Create the personality of the next influencer"
     human_feedback = (state.get("rejections") or {}).get("PERSONALITY", "")
     _, voice_name = call_specialist_agent("personality_agent", prompt, thread_id, state.get("influencer_name"), feedback=human_feedback)
-    with open(f"src/influencers/{state.get("influencer_name")}/PERSONALITY.md", "r", encoding="utf-8") as f:
+    with open(influencer_path(state.get("influencer_name"), "PERSONALITY.md"), "r", encoding="utf-8") as f:
         personality_description = f.read()
     return {"personality": personality_description, "voice_name": voice_name}
 
@@ -159,7 +159,7 @@ def call_backstory_agent_node(state: PersonaWorkflowState, *, config: RunnableCo
     prompt = "Create the backstory of the next influencer"
     human_feedback = (state.get("rejections") or {}).get("BACKSTORY", "")
     _ = call_specialist_agent("backstory_agent", prompt, thread_id, state.get("influencer_name"), feedback=human_feedback)
-    with open(f"src/influencers/{state.get("influencer_name")}/BACKSTORY.md", "r", encoding="utf-8") as f:
+    with open(influencer_path(state.get("influencer_name"), "BACKSTORY.md"), "r", encoding="utf-8") as f:
         backstory_description = f.read()
     return {"backstory": backstory_description}
 

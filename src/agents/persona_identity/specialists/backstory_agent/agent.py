@@ -17,6 +17,7 @@ from .tools import AgentTools
 from .state import BackstoryState
 from ...utils import checkpointer, on_tool_error, verify_artifact
 from .....memory_store import shared_memory_store
+from .....paths import influencer_path
 
 load_dotenv()
 
@@ -38,7 +39,7 @@ def inject_character_design(request: ModelRequest) -> str:
     influencer_name = request.state.get("influencer_name")
     if not influencer_name:
         return prompt
-    path = f"src/influencers/{influencer_name}/CHARACTER.md"
+    path = influencer_path(influencer_name, "CHARACTER.md")
     if not os.path.exists(path):
         return prompt
     with open(path, "r", encoding="utf-8") as f:
