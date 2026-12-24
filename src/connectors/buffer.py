@@ -8,7 +8,13 @@ import httpx
 from dotenv import load_dotenv
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
-from .base import AuthCapability, AuthField, Channel, CredentialSource, SchedulingProvider
+from .base import (
+    AuthCapability,
+    AuthField,
+    Channel,
+    CredentialSource,
+    SchedulingProvider,
+)
 
 load_dotenv()
 
@@ -29,8 +35,14 @@ def _payload(raw: Any) -> Any:
             return json.loads(raw)
         except ValueError:
             return None
-    if isinstance(raw, list) and any(isinstance(b, dict) and b.get("type") == "text" and "text" in b for b in raw):
-        parts = [_payload(b["text"]) for b in raw if isinstance(b, dict) and isinstance(b.get("text"), str)]
+    if isinstance(raw, list) and any(
+        isinstance(b, dict) and b.get("type") == "text" and "text" in b for b in raw
+    ):
+        parts = [
+            _payload(b["text"])
+            for b in raw
+            if isinstance(b, dict) and isinstance(b.get("text"), str)
+        ]
         return parts[0] if len(parts) == 1 else parts
     return raw
 
@@ -41,7 +53,9 @@ def _records(payload: Any, *keys: str) -> list[dict]:
     (the data, then a remark about it), so a list is searched part by part
     before its own items are taken as the records."""
     if isinstance(payload, list):
-        for part in sorted(payload, key=lambda p: not isinstance(p, list)):  # lists first
+        for part in sorted(
+            payload, key=lambda p: not isinstance(p, list)
+        ):  # lists first
             if isinstance(part, (list, dict)) and (found := _records(part, *keys)):
                 return found
         return [item for item in payload if isinstance(item, dict)]
@@ -56,10 +70,21 @@ def _records(payload: Any, *keys: str) -> list[dict]:
 
 
 def _channel(item: dict) -> Channel | None:
-    channel_id = item.get("id") or item.get("_id") or item.get("channelId") or item.get("channel_id")
+    channel_id = (
+        item.get("id")
+        or item.get("_id")
+        or item.get("channelId")
+        or item.get("channel_id")
+    )
     if channel_id is None:
         return None
-    name = item.get("displayName") or item.get("name") or item.get("handle") or item.get("username") or channel_id
+    name = (
+        item.get("displayName")
+        or item.get("name")
+        or item.get("handle")
+        or item.get("username")
+        or channel_id
+    )
     service = item.get("service") or item.get("platform") or item.get("type") or ""
     return Channel(id=str(channel_id), name=str(name), service=str(service))
 
@@ -71,7 +96,9 @@ def _channel_ids(value: Any) -> set[str]:
         for key, item in value.items():
             name = key.replace("_", "").lower()
             if name in ("channelid", "channelids"):
-                found.update(str(i) for i in (item if isinstance(item, list) else [item]) if i)
+                found.update(
+                    str(i) for i in (item if isinstance(item, list) else [item]) if i
+                )
             elif name == "channel" and isinstance(item, dict) and item.get("id"):
                 found.add(str(item["id"]))
             else:
@@ -106,8 +133,8 @@ class BufferProvider(SchedulingProvider):
     AUTH_METADATA_URL = "https://auth.buffer.com/.well-known/oauth-authorization-server"
     # Buffer's MCP server exposes raw schema tools we don't want the agent near.
     NOT_ALLOWED_TOOLS = (
-        "introspect_schema", 
-        "execute_query", 
+        "introspect_schema",
+        "execute_query",
         "execute_mutation",
         "list_ideas",
         "list_idea_groups",
@@ -119,17 +146,34 @@ class BufferProvider(SchedulingProvider):
         "delete_tag",
     )
     SCOPES = (
-        "offline_access", "posts:read", "posts:write", "account:read",
-        "channels:write", "assets:read", "assets:write",
+        "offline_access",
+        "posts:read",
+        "posts:write",
+        "account:read",
+        "channels:write",
+        "assets:read",
+        "assets:write",
     )
     # Read-only tools known by name; the guardrails treat every other provider
     # tool as publishing-capable until proven otherwise.
-    READ_ONLY_TOOLS = frozenset({
-        "get_account", "list_channels", "get_channel", "list_posts", "get_post", "list_assets",
-    })
+    READ_ONLY_TOOLS = frozenset(
+        {
+            "get_account",
+            "list_channels",
+            "get_channel",
+            "list_posts",
+            "get_post",
+            "list_assets",
+        }
+    )
     CHANNELLESS_TOOLS = frozenset({"upload_asset", "upload_client_file"})
     SENSITIVE_OUTPUT_TOOLS = frozenset({"get_account"})
-    CHANNEL_LISTING_TOOLS = ("list_channels", "get_channels", "list_profiles", "get_profiles")
+    CHANNEL_LISTING_TOOLS = (
+        "list_channels",
+        "get_channels",
+        "list_profiles",
+        "get_profiles",
+    )
 
     def auth_fields(self) -> list[AuthField]:
         return [AuthField(key="api_key", label="Buffer API key")]
@@ -139,7 +183,9 @@ class BufferProvider(SchedulingProvider):
             meta = await _fetch_json(self.AUTH_METADATA_URL)
         except Exception:
             # Unreachable is not "no OAuth": say so, so the answer isn't remembered.
-            return AuthCapability(kind="api_key", fields=tuple(self.auth_fields()), definitive=False)
+            return AuthCapability(
+                kind="api_key", fields=tuple(self.auth_fields()), definitive=False
+            )
         if meta.get("registration_endpoint"):
             return AuthCapability(
                 kind="oauth",
@@ -155,10 +201,14 @@ class BufferProvider(SchedulingProvider):
         return {"api_key": os.getenv("BUFFER_API_KEY")}
 
     def _token(self, credentials: dict[str, Any]) -> str:
-        return str(credentials.get("access_token") or credentials.get("api_key") or "").strip()
+        return str(
+            credentials.get("access_token") or credentials.get("api_key") or ""
+        ).strip()
 
     async def get_tools(
-        self, credentials: dict[str, Any], current_credentials: CredentialSource | None = None
+        self,
+        credentials: dict[str, Any],
+        current_credentials: CredentialSource | None = None,
     ) -> list[Any]:
         token = self._token(credentials)
         if not token:
@@ -182,13 +232,19 @@ class BufferProvider(SchedulingProvider):
     def channelless_tool_names(self) -> set[str]:
         return set(self.CHANNELLESS_TOOLS)
 
-    async def target_channels(self, tool_name: str, args: dict[str, Any], tools: list[Any]) -> set[str]:
+    async def target_channels(
+        self, tool_name: str, args: dict[str, Any], tools: list[Any]
+    ) -> set[str]:
         """Creating a post names its channel. Editing or deleting one names only
         the post, so its channel is looked up."""
         channels = _channel_ids(args)
         if post_id := args.get("postId"):
             get_post = next((t for t in tools if t.name == "get_post"), None)
-            post_channels = _channel_ids(_payload(await get_post.ainvoke({"postId": post_id}))) if get_post else set()
+            post_channels = (
+                _channel_ids(_payload(await get_post.ainvoke({"postId": post_id})))
+                if get_post
+                else set()
+            )
             if not post_channels:
                 return set()
             channels |= post_channels
@@ -208,12 +264,16 @@ class BufferProvider(SchedulingProvider):
         channels = []
         for args in await self._listing_args(listing, tools):
             payload = _payload(await listing.ainvoke(args))
-            records = _records(payload, "channels", "profiles", "items", "data", "results")
+            records = _records(
+                payload, "channels", "profiles", "items", "data", "results"
+            )
             if not records and isinstance(payload, dict):
                 records = [payload]  # a single channel comes without a list
             channels += [c for c in map(_channel, records) if c is not None]
         if not channels:
-            raise RuntimeError("Buffer listed no channels; enter the channel id manually.")
+            raise RuntimeError(
+                "Buffer listed no channels; enter the channel id manually."
+            )
         return channels
 
     async def _listing_args(self, listing: Any, tools: list[Any]) -> list[dict]:
@@ -223,7 +283,11 @@ class BufferProvider(SchedulingProvider):
         account = next((t for t in tools if t.name == "get_account"), None)
         payload = _payload(await account.ainvoke({})) if account else None
         records = _records(payload, "organizations")
-        organizations = [i for o in records if (i := o.get("organizationId") or o.get("id"))]
+        organizations = [
+            i for o in records if (i := o.get("organizationId") or o.get("id"))
+        ]
         if not organizations:
-            raise RuntimeError("Couldn't read the account's Buffer organizations; enter the channel id manually.")
+            raise RuntimeError(
+                "Couldn't read the account's Buffer organizations; enter the channel id manually."
+            )
         return [{"organizationId": organization} for organization in organizations]

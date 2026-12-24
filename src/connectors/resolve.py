@@ -1,4 +1,5 @@
 """Resolve which connection an influencer publishes through."""
+
 from __future__ import annotations
 
 import asyncio
@@ -46,7 +47,11 @@ async def fresh_credentials(connection_id: int) -> tuple[dict[str, Any], str] | 
             credentials, changed = await refresh_if_expired(credentials)
             # API keys carry no expiry, so only a spent OAuth token lands here.
             expires_at = credentials.get("expires_at")
-            if expires_at is not None and expires_at <= time.time() and not credentials.get("refresh_token"):
+            if (
+                expires_at is not None
+                and expires_at <= time.time()
+                and not credentials.get("refresh_token")
+            ):
                 raise ReconnectNeeded("The saved sign-in expired.")
         except ReconnectNeeded:
             db.mark_needs_reconnect(connection_id)
@@ -59,7 +64,9 @@ async def fresh_credentials(connection_id: int) -> tuple[dict[str, Any], str] | 
 
 def _reconnect_needed(connection: dict[str, Any]) -> ReconnectNeeded:
     name = connection["label"] or connection["provider"]
-    return ReconnectNeeded(f"Reconnect needed: sign in again to the connection '{name}' under Connectors.")
+    return ReconnectNeeded(
+        f"Reconnect needed: sign in again to the connection '{name}' under Connectors."
+    )
 
 
 async def replace_credentials(connection_id: int, credentials: dict[str, Any]) -> None:
@@ -86,7 +93,9 @@ async def resolve_for_influencer(slug: str | None) -> ResolvedConnection | None:
         return None
     fresh = await fresh_credentials(resolved["connection_id"])
     if fresh is None:
-        raise RuntimeError(f"The publishing connection of {slug} no longer exists; choose another one.")
+        raise RuntimeError(
+            f"The publishing connection of {slug} no longer exists; choose another one."
+        )
     credentials, updated_at = fresh
     return ResolvedConnection(
         provider=resolved["provider"],

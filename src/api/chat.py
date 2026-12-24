@@ -9,8 +9,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import db, turns
 from ..jobs import store as job_store
+from . import db, turns
 
 logger = logging.getLogger(__name__)
 
@@ -27,14 +27,18 @@ async def get_orchestrator():
     global _orchestrator
     async with _orchestrator_lock:
         if _orchestrator is None:
-            module = await asyncio.to_thread(importlib.import_module, "src.orchestration.agent")
+            module = await asyncio.to_thread(
+                importlib.import_module, "src.orchestration.agent"
+            )
             _orchestrator = await module.get_orchestrator_agent()
     return _orchestrator
 
 
 # Context prepended to each user message so the orchestrator knows which
 # influencer the chat is about; stripped again when history is shown.
-_CONTEXT_PREFIX = re.compile(r"^\[(?:Active influencer|New influencer project):[^\]\n]*\]\n\n")
+_CONTEXT_PREFIX = re.compile(
+    r"^\[(?:Active influencer|New influencer project):[^\]\n]*\]\n\n"
+)
 
 
 def _one_line(text: str) -> str:
@@ -50,7 +54,9 @@ def _with_context(influencer: dict, text: str) -> str:
     return f"[{context}]\n\n{text}"
 
 
-async def apply_chat_context(agent, config: dict, values: dict, influencer: dict, text: str) -> str:
+async def apply_chat_context(
+    agent, config: dict, values: dict, influencer: dict, text: str
+) -> str:
     """Tell the orchestrator which influencer the chat is about, for a message
     about to be sent to it: saves her name and voice to the thread's state, for
     the tools, and returns the message with the context line, for the model."""
@@ -83,7 +89,11 @@ def _content_to_text(content) -> str:
 
 
 def _tool_call_event(call: dict) -> dict:
-    return {"type": "tool_call", "name": call.get("name", "tool"), "args": call.get("args") or {}}
+    return {
+        "type": "tool_call",
+        "name": call.get("name", "tool"),
+        "args": call.get("args") or {},
+    }
 
 
 def _sse(event: dict) -> str:
@@ -100,9 +110,13 @@ def _transcript(messages: list) -> list[dict]:
                 items.append(_tool_call_event(call))
             content = _content_to_text(message.content)
             if content:
-                items.append({"type": "message", "role": "assistant", "content": content})
+                items.append(
+                    {"type": "message", "role": "assistant", "content": content}
+                )
         elif kind == "HumanMessage":
-            content = _CONTEXT_PREFIX.sub("", _content_to_text(message.content), count=1)
+            content = _CONTEXT_PREFIX.sub(
+                "", _content_to_text(message.content), count=1
+            )
             if content.startswith(("[Background job #", "[Scheduled routine #")):
                 # Automated deliveries and routine firings; the orchestrator's
                 # reply to them is what the user should see.
@@ -114,7 +128,9 @@ def _transcript(messages: list) -> list[dict]:
 def _chat_transcript(messages: list, logged: list[dict]) -> list[dict]:
     """The chat as it looked while its turns ran: logged turns are replayed from
     the log, and anything said before the log began comes from the checkpoint."""
-    start = next((turn["earlier"] for turn in logged if turn["earlier"] is not None), None)
+    start = next(
+        (turn["earlier"] for turn in logged if turn["earlier"] is not None), None
+    )
     items = _transcript(messages if start is None else messages[:start])
     for turn in logged:
         if turn["text"]:  # a background turn has no user message
@@ -123,16 +139,20 @@ def _chat_transcript(messages: list, logged: list[dict]) -> list[dict]:
     return items
 
 
-def record_background_turn(thread_id: str, messages: list, message_id: str, error: str | None = None) -> None:
+def record_background_turn(
+    thread_id: str, messages: list, message_id: str, error: str | None = None
+) -> None:
     """Log a run the worker made on a chat's thread. A chat is replayed from its
     turn log, so a run that isn't logged never shows. `message_id` is the
     automated message that started the run."""
     chat = db.get_chat_by_thread(thread_id)
     if chat is None:
         return
-    start = next(index for index, message in enumerate(messages) if message.id == message_id)
+    start = next(
+        index for index, message in enumerate(messages) if message.id == message_id
+    )
     run = []
-    for message in messages[start + 1:]:
+    for message in messages[start + 1 :]:
         if message.__class__.__name__ == "HumanMessage":
             break  # a later turn, which has its own log
         run.append(message)
@@ -144,6 +164,7 @@ def record_background_turn(thread_id: str, messages: list, message_id: str, erro
 
 
 # ---------- influencers ----------
+
 
 class InfluencerIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
@@ -173,12 +194,16 @@ def get_avatar(influencer_id: int):
     path = db.avatar_path(get_influencer(influencer_id)["slug"])
     if path is None:
         raise HTTPException(404, "No sample image yet")
-    return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    return FileResponse(
+        path, headers={"Cache-Control": "public, max-age=31536000, immutable"}
+    )
 
 
 @router.delete("/influencers/{influencer_id}", status_code=204)
 async def delete_influencer(influencer_id: int):
-    job_store.delete_influencer_routines(influencer_id)  # first, so no new run starts a chat
+    job_store.delete_influencer_routines(
+        influencer_id
+    )  # first, so no new run starts a chat
     for chat in db.list_chats(influencer_id):
         await turns.stop(chat["id"])
         job_store.delete_chat_audit(chat["id"])
@@ -186,6 +211,7 @@ async def delete_influencer(influencer_id: int):
 
 
 # ---------- chats ----------
+
 
 @router.get("/influencers/{influencer_id}/chats")
 def list_chats(influencer_id: int):
@@ -220,11 +246,16 @@ async def delete_chat(chat_id: int):
 async def get_messages(chat_id: int):
     chat = get_chat(chat_id)
     agent = await get_orchestrator()
-    snapshot = await agent.aget_state({"configurable": {"thread_id": chat["thread_id"]}})
-    return _chat_transcript((snapshot.values or {}).get("messages", []), db.list_turns(chat_id))
+    snapshot = await agent.aget_state(
+        {"configurable": {"thread_id": chat["thread_id"]}}
+    )
+    return _chat_transcript(
+        (snapshot.values or {}).get("messages", []), db.list_turns(chat_id)
+    )
 
 
 # ---------- human review of a new persona ----------
+
 
 def _paused_persona_workflow(thread_id: str):
     """The persona workflow's state for this chat, or None when nothing waits for review."""
@@ -257,15 +288,17 @@ async def get_review(chat_id: int):
             fields = json.loads(fields)
         profiles.append({"key": key, "approved": key in approved, "fields": fields})
     images = db.sample_paths(values.get("influencer_name"))
-    return {"review": {
-        "id": snapshot.interrupts[0].id,
-        "influencer_name": values.get("influencer_name", ""),
-        "profiles": profiles,
-        "images": [
-            f"/api/chats/{chat_id}/review/images/{index}?v={int(path.stat().st_mtime)}"
-            for index, path in enumerate(images)
-        ],
-    }}
+    return {
+        "review": {
+            "id": snapshot.interrupts[0].id,
+            "influencer_name": values.get("influencer_name", ""),
+            "profiles": profiles,
+            "images": [
+                f"/api/chats/{chat_id}/review/images/{index}?v={int(path.stat().st_mtime)}"
+                for index, path in enumerate(images)
+            ],
+        }
+    }
 
 
 @router.get("/chats/{chat_id}/review/images/{index}")
@@ -287,7 +320,9 @@ def _turn_response(events) -> StreamingResponse:
         async for event in events:
             yield _sse(event)
 
-    return StreamingResponse(frames(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+    return StreamingResponse(
+        frames(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
+    )
 
 
 @router.post("/chats/{chat_id}/messages")
@@ -299,13 +334,17 @@ async def send_message(chat_id: int, body: MessageIn):
         raise HTTPException(409, "This chat is still working on your previous message.")
     holder = f"api:{chat_id}"
     if not job_store.try_acquire_lease(chat["thread_id"], holder):
-        raise HTTPException(409, "This chat is busy with a background update. Try again in a moment.")
+        raise HTTPException(
+            409, "This chat is busy with a background update. Try again in a moment."
+        )
     try:
         if chat["title"] == "New chat":
             db.touch_chat(chat_id, title=db.chat_title(text))
         else:
             db.touch_chat(chat_id)
-        job_store.register_audit(chat["thread_id"], chat_id)  # for chats older than scheduled audits
+        job_store.register_audit(
+            chat["thread_id"], chat_id
+        )  # for chats older than scheduled audits
         turn_id = db.start_turn(chat_id, text)
     except Exception:
         job_store.release_lease(chat["thread_id"], holder)
@@ -326,10 +365,19 @@ async def send_message(chat_id: int, body: MessageIn):
             # Only for someone who rejoins the turn: the transcript its other events are added to.
             logged = [turn for turn in db.list_turns(chat_id) if turn["id"] != turn_id]
             history = _chat_transcript(before, logged)
-            yield {"type": "history", "items": [*history, {"type": "message", "role": "user", "content": text}]}
+            yield {
+                "type": "history",
+                "items": [
+                    *history,
+                    {"type": "message", "role": "user", "content": text},
+                ],
+            }
 
             async for mode, data in agent.astream(
-                {"messages": [("user", message)], **({"timezone": body.timezone} if body.timezone else {})},
+                {
+                    "messages": [("user", message)],
+                    **({"timezone": body.timezone} if body.timezone else {}),
+                },
                 config=config,
                 stream_mode=["values", "custom"],
             ):
@@ -350,31 +398,44 @@ async def send_message(chat_id: int, body: MessageIn):
                         db.link_influencer(influencer["id"], new_slug)
                         yield {"type": "influencer_linked", "slug": new_slug}
                 elif mode == "custom" and isinstance(data, dict) and data.get("step"):
-                    yield {"type": "step", "name": str(data["step"]).removeprefix("call_")}
+                    yield {
+                        "type": "step",
+                        "name": str(data["step"]).removeprefix("call_"),
+                    }
 
             if not outcome:
-                raise RuntimeError("The orchestrator finished without returning a response.")
+                raise RuntimeError(
+                    "The orchestrator finished without returning a response."
+                )
             reply = _content_to_text(outcome["messages"][-1].content).strip()
             yield {
                 "type": "message",
                 "role": "assistant",
-                "content": reply or "(no text reply — see the steps above for what ran)",
+                "content": reply
+                or "(no text reply — see the steps above for what ran)",
             }
         except Exception as exc:
             logger.exception("Turn %s of chat %s failed", turn_id, chat_id)
-            yield {"type": "error", "message": f"Something went wrong talking to the orchestrator: {exc}"}
+            yield {
+                "type": "error",
+                "message": f"Something went wrong talking to the orchestrator: {exc}",
+            }
         finally:
             db.touch_chat(chat_id)
             job_store.release_lease(chat["thread_id"], holder)
         yield {"type": "done"}
 
     try:
-        turn = turns.start(chat_id, events(), record=partial(db.record_turn_event, turn_id))
+        turn = turns.start(
+            chat_id, events(), record=partial(db.record_turn_event, turn_id)
+        )
     except Exception:
         job_store.release_lease(chat["thread_id"], holder)
         raise
     # The sender already shows the transcript.
-    return _turn_response(event async for event in turn.follow() if event["type"] != "history")
+    return _turn_response(
+        event async for event in turn.follow() if event["type"] != "history"
+    )
 
 
 @router.get("/chats/{chat_id}/stream")

@@ -1,21 +1,24 @@
-from langgraph.types import Command
-from langchain_core.messages import ToolMessage
-from langchain.tools import tool, ToolRuntime
+import json
+import os
 
-import json, os
 from dotenv import load_dotenv
+from langchain.tools import ToolRuntime, tool
+from langchain_core.messages import ToolMessage
+from langgraph.types import Command
 
+from .....paths import influencer_path
 from ...utils import FileEditingTools, check_previous_influencers_persona
 from .state import CharacterState
-from .....paths import influencer_path
 
 load_dotenv()
 
-class AgentTools:
 
+class AgentTools:
     @tool
     @staticmethod
-    def create_influencer_files(full_name: str, runtime: ToolRuntime[None, CharacterState]) -> Command:
+    def create_influencer_files(
+        full_name: str, runtime: ToolRuntime[None, CharacterState]
+    ) -> Command:
         "Create the influencer's folder along with empty CHARACTER.md, PERSONALITY.md, and BACKSTORY.md files, and store the influencer's name in state"
         name = full_name.strip().lower().replace(" ", "_")
         os.makedirs(influencer_path(name), exist_ok=True)
@@ -50,7 +53,9 @@ class AgentTools:
         "Read the influencer's CHARACTER.md file content"
         influencer_name = runtime.state.get("influencer_name")
         if influencer_name:
-            return FileEditingTools.read_file(influencer_path(influencer_name, "CHARACTER.md"))
+            return FileEditingTools.read_file(
+                influencer_path(influencer_name, "CHARACTER.md")
+            )
         else:
             return "Influencer name has not been defined, call create_influencer_files first!"
 
@@ -59,14 +64,22 @@ class AgentTools:
     def append_content(content: str, runtime: ToolRuntime[None, CharacterState]) -> str:
         "Append new content to the end of the influencer's CHARACTER.md file"
         influencer_name = runtime.state.get("influencer_name")
-        return FileEditingTools.append_filecontent(content, filepath=influencer_path(influencer_name, "CHARACTER.md"))
+        return FileEditingTools.append_filecontent(
+            content, filepath=influencer_path(influencer_name, "CHARACTER.md")
+        )
 
     @tool
     @staticmethod
-    def edit_character_design(to_replace: str, replace_with: str, runtime: ToolRuntime[None, CharacterState]) -> str:
+    def edit_character_design(
+        to_replace: str, replace_with: str, runtime: ToolRuntime[None, CharacterState]
+    ) -> str:
         "Replace an exact snippet of text in the influencer's CHARACTER.md file with new text"
         influencer_name = runtime.state.get("influencer_name")
-        return FileEditingTools.edit_filecontent(to_replace, replace_with, filepath=influencer_path(influencer_name, "CHARACTER.md"))
+        return FileEditingTools.edit_filecontent(
+            to_replace,
+            replace_with,
+            filepath=influencer_path(influencer_name, "CHARACTER.md"),
+        )
 
     @tool
     @staticmethod

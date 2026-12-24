@@ -1,7 +1,10 @@
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 
-from src.agents.content_production.specialists.sm_writer_agent.heard_audio import HEARD_NOTE, drop_heard_audio
+from src.agents.content_production.specialists.sm_writer_agent.heard_audio import (
+    HEARD_NOTE,
+    drop_heard_audio,
+)
 from tests.fakes import ScriptedModel
 
 

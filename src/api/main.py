@@ -8,9 +8,9 @@ from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
-from . import db, turns  # noqa: E402
 from ..agents.engagement_community.webhook import router as meta_webhook_router  # noqa: E402
 from ..jobs import store as job_store  # noqa: E402
+from . import db, turns  # noqa: E402
 from .calendar import router as calendar_router  # noqa: E402
 from .chat import router as chat_router  # noqa: E402
 from .connectors import router as connectors_router  # noqa: E402
@@ -33,7 +33,9 @@ async def _close_checkpointers() -> None:
 async def lifespan(_app: FastAPI):
     db.init_db()
     job_store.init_db()
-    job_store.release_leases("api:")  # turns of the last server are over, however it stopped
+    job_store.release_leases(
+        "api:"
+    )  # turns of the last server are over, however it stopped
     db.close_unfinished_turns(turns.INTERRUPTED_MESSAGE)
     db.import_existing_influencers()
     yield

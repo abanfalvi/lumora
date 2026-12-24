@@ -1,17 +1,21 @@
-from dotenv import load_dotenv
 from pathlib import Path
 
+from dotenv import load_dotenv
 from langchain.agents import create_agent
+from langchain.agents.middleware import (
+    ModelCallLimitMiddleware,
+    ModelFallbackMiddleware,
+    ToolCallLimitMiddleware,
+)
 from langchain_openrouter import ChatOpenRouter
-from langchain.agents.middleware import ModelFallbackMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
 
+from ......memory_store import shared_memory_store
 from ......models import VIDEO_CREATOR_MODEL, fallback_models
 from ......tracing import prompt_link, track, versioned_prompt
-from ......memory_store import shared_memory_store
 from ....utils import checkpointer
-from .tools import VideoCreatorTools
-from .state import CreatorAgentState
 from .middleware import show_render
+from .state import CreatorAgentState
+from .tools import VideoCreatorTools
 
 load_dotenv()
 
@@ -26,7 +30,9 @@ video_creator_model = ChatOpenRouter(
 
 model_fallback = ModelFallbackMiddleware(*fallback_models("multimodal"))
 
-SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("video_creator/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt(
+    "video_creator/system", Path(__file__).parent / "SYSTEM_PROMPT.md"
+)
 
 all_tools = [
     VideoCreatorTools.write_code,
@@ -46,7 +52,7 @@ video_creator_agent = create_agent(
         show_render,
         model_fallback,
         ToolCallLimitMiddleware(tool_name="render_video", run_limit=5),
-        ModelCallLimitMiddleware(run_limit=30)
+        ModelCallLimitMiddleware(run_limit=30),
     ],
     name="video_creator_agent",
     state_schema=CreatorAgentState,

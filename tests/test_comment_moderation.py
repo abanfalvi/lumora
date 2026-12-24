@@ -12,12 +12,18 @@ def test_comments_share_a_request_and_unclear_verdicts_fail_closed(monkeypatch):
     def decide(state, questions):
         requests.append(len(state))
         assert state.keys() == questions.keys()
-        return {key: SimpleNamespace(noul=scores[text]) for key, text in state.items() if text != "unanswered"}
+        return {
+            key: SimpleNamespace(noul=scores[text])
+            for key, text in state.items()
+            if text != "unanswered"
+        }
 
     monkeypatch.setattr(guardrails, "_decide", decide)
     monkeypatch.setattr(guardrails, "_COMMENTS_PER_REQUEST", 3)
 
-    verdicts = guardrails._moderate_comments(["nice", "nasty", "refused", "unanswered", "nice"])
+    verdicts = guardrails._moderate_comments(
+        ["nice", "nasty", "refused", "unanswered", "nice"]
+    )
 
     assert verdicts == [True, False, False, False, True]
     assert requests == [3, 2]

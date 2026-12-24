@@ -1,5 +1,6 @@
 """The connectors API: providers, connections, channels, mappings — with the
 network and the real database stubbed out."""
+
 import asyncio
 import sqlite3
 
@@ -50,7 +51,9 @@ def test_providers_show_the_discovered_auth(client):
     [buffer] = response.json()
     assert buffer["name"] == "buffer"
     assert buffer["auth"]["kind"] == "api_key"
-    assert buffer["auth"]["fields"] == [{"key": "api_key", "label": "Buffer API key", "secret": True}]
+    assert buffer["auth"]["fields"] == [
+        {"key": "api_key", "label": "Buffer API key", "secret": True}
+    ]
 
 
 def test_providers_include_connection_status(client):
@@ -113,7 +116,11 @@ def test_tools_come_from_the_connection(client, monkeypatch):
 def test_create_list_and_delete_a_connection(client, tmp_path):
     created = client.post(
         "/api/connectors/connections",
-        json={"provider": "buffer", "label": "main", "credentials": {"api_key": "secret-key"}},
+        json={
+            "provider": "buffer",
+            "label": "main",
+            "credentials": {"api_key": "secret-key"},
+        },
     )
     assert created.status_code == 201, created.text
     connection = created.json()
@@ -129,7 +136,10 @@ def test_create_list_and_delete_a_connection(client, tmp_path):
     assert "secret-key" not in blob
     assert db.get_connection_credentials(connection["id"]) == {"api_key": "secret-key"}
 
-    assert client.delete(f"/api/connectors/connections/{connection['id']}").status_code == 204
+    assert (
+        client.delete(f"/api/connectors/connections/{connection['id']}").status_code
+        == 204
+    )
     assert client.get("/api/connectors/connections").json() == []
 
 
@@ -195,11 +205,17 @@ def test_channel_mapping_roundtrip(client):
         json={"provider": "buffer", "label": "main", "credentials": {"api_key": "k"}},
     ).json()
 
-    assert client.get(f"/api/connectors/influencers/{influencer['id']}/channel").json() == {"mapping": None}
+    assert client.get(
+        f"/api/connectors/influencers/{influencer['id']}/channel"
+    ).json() == {"mapping": None}
 
     response = client.put(
         f"/api/connectors/influencers/{influencer['id']}/channel",
-        json={"connection_id": connection["id"], "channel_id": "123", "channel_name": "Zoe"},
+        json={
+            "connection_id": connection["id"],
+            "channel_id": "123",
+            "channel_name": "Zoe",
+        },
     )
     assert response.status_code == 200
     mapping = response.json()
@@ -209,12 +225,28 @@ def test_channel_mapping_roundtrip(client):
     # Re-mapping replaces the previous channel.
     client.put(
         f"/api/connectors/influencers/{influencer['id']}/channel",
-        json={"connection_id": connection["id"], "channel_id": "456", "channel_name": "Zoe II"},
+        json={
+            "connection_id": connection["id"],
+            "channel_id": "456",
+            "channel_name": "Zoe II",
+        },
     )
-    assert client.get(f"/api/connectors/influencers/{influencer['id']}/channel").json()["mapping"]["channel_id"] == "456"
+    assert (
+        client.get(f"/api/connectors/influencers/{influencer['id']}/channel").json()[
+            "mapping"
+        ]["channel_id"]
+        == "456"
+    )
 
-    assert client.delete(f"/api/connectors/influencers/{influencer['id']}/channel").status_code == 204
-    assert client.get(f"/api/connectors/influencers/{influencer['id']}/channel").json() == {"mapping": None}
+    assert (
+        client.delete(
+            f"/api/connectors/influencers/{influencer['id']}/channel"
+        ).status_code
+        == 204
+    )
+    assert client.get(
+        f"/api/connectors/influencers/{influencer['id']}/channel"
+    ).json() == {"mapping": None}
 
 
 def test_a_connection_in_use_cannot_be_deleted(client):
@@ -222,7 +254,9 @@ def test_a_connection_in_use_cannot_be_deleted(client):
     connection = db.create_connection("buffer", "main", "api_key", {"api_key": "k"})
     mapping_url = f"/api/connectors/influencers/{influencer['id']}/channel"
     connection_url = f"/api/connectors/connections/{connection['id']}"
-    client.put(mapping_url, json={"connection_id": connection["id"], "channel_id": "123"})
+    client.put(
+        mapping_url, json={"connection_id": connection["id"], "channel_id": "123"}
+    )
 
     refused = client.delete(connection_url)
     assert refused.status_code == 409 and "Zoe" in refused.json()["detail"]
@@ -237,16 +271,22 @@ def test_mapping_rejects_unknown_influencers_and_connections(client):
         "/api/connectors/connections",
         json={"provider": "buffer", "credentials": {"api_key": "k"}},
     ).json()
-    assert client.put(
-        "/api/connectors/influencers/999/channel",
-        json={"connection_id": connection["id"], "channel_id": "1"},
-    ).status_code == 404
+    assert (
+        client.put(
+            "/api/connectors/influencers/999/channel",
+            json={"connection_id": connection["id"], "channel_id": "1"},
+        ).status_code
+        == 404
+    )
 
     influencer = db.create_influencer("Zoe", "")
-    assert client.put(
-        f"/api/connectors/influencers/{influencer['id']}/channel",
-        json={"connection_id": 999, "channel_id": "1"},
-    ).status_code == 404
+    assert (
+        client.put(
+            f"/api/connectors/influencers/{influencer['id']}/channel",
+            json={"connection_id": 999, "channel_id": "1"},
+        ).status_code
+        == 404
+    )
 
 
 def test_resolve_influencer_connection_join_everything(client, tmp_path):
@@ -258,7 +298,11 @@ def test_resolve_influencer_connection_join_everything(client, tmp_path):
     ).json()
     client.put(
         f"/api/connectors/influencers/{influencer['id']}/channel",
-        json={"connection_id": connection["id"], "channel_id": "123", "channel_name": "Zoe"},
+        json={
+            "connection_id": connection["id"],
+            "channel_id": "123",
+            "channel_name": "Zoe",
+        },
     )
 
     resolved = db.resolve_influencer_connection("zoe_wanderlyst")
@@ -269,7 +313,9 @@ def test_resolve_influencer_connection_join_everything(client, tmp_path):
 
 
 def test_oauth_callback_surfaces_provider_errors(client):
-    response = client.get("/api/connectors/oauth/callback", params={"error": "access_denied"})
+    response = client.get(
+        "/api/connectors/oauth/callback", params={"error": "access_denied"}
+    )
     assert response.status_code == 400
     assert "access_denied" in response.text
 
@@ -300,26 +346,41 @@ def test_an_unreachable_auth_probe_is_not_remembered(monkeypatch):
 
     capability = lambda: asyncio.run(connectors_module._capability("buffer"))
     assert capability().kind == "api_key"
-    assert capability().kind == "api_key" and len(probes) == 1  # not hammered while down
+    assert (
+        capability().kind == "api_key" and len(probes) == 1
+    )  # not hammered while down
     clock[0] += connectors_module.FALLBACK_TTL_SECONDS + 1
-    assert capability().kind == "oauth" and len(probes) == 2     # asked again, and now it's known
-    assert capability().kind == "oauth" and len(probes) == 2     # definitive answers stay cached
+    assert (
+        capability().kind == "oauth" and len(probes) == 2
+    )  # asked again, and now it's known
+    assert (
+        capability().kind == "oauth" and len(probes) == 2
+    )  # definitive answers stay cached
 
 
-@pytest.mark.parametrize("frontend_url, location", [
-    ("", "/#/connectors/buffer"),
-    ("http://localhost:5173", "http://localhost:5173/#/connectors/buffer"),
-    (" http://localhost:5173/ ", "http://localhost:5173/#/connectors/buffer"),
-])
-def test_oauth_callback_returns_to_the_frontend(client, monkeypatch, frontend_url, location):
+@pytest.mark.parametrize(
+    "frontend_url, location",
+    [
+        ("", "/#/connectors/buffer"),
+        ("http://localhost:5173", "http://localhost:5173/#/connectors/buffer"),
+        (" http://localhost:5173/ ", "http://localhost:5173/#/connectors/buffer"),
+    ],
+)
+def test_oauth_callback_returns_to_the_frontend(
+    client, monkeypatch, frontend_url, location
+):
     async def complete(self, state, code):
-        return PendingFlow("buffer", "main", API_KEY_CAPABILITY, "c", "v", "cb"), {"access_token": "tok"}
+        return PendingFlow("buffer", "main", API_KEY_CAPABILITY, "c", "v", "cb"), {
+            "access_token": "tok"
+        }
 
     monkeypatch.setattr(connectors_module.OAuthBroker, "complete", complete)
     monkeypatch.setenv("FRONTEND_URL", frontend_url)
 
     response = client.get(
-        "/api/connectors/oauth/callback", params={"code": "c", "state": "s"}, follow_redirects=False
+        "/api/connectors/oauth/callback",
+        params={"code": "c", "state": "s"},
+        follow_redirects=False,
     )
 
     assert response.status_code == 307
@@ -332,8 +393,13 @@ def _expired_oauth_connection():
         "buffer",
         "main",
         "oauth",
-        {"access_token": "old", "refresh_token": "ref", "expires_at": 0,
-         "client_id": "c", "token_endpoint": "https://auth.example.com/token"},
+        {
+            "access_token": "old",
+            "refresh_token": "ref",
+            "expires_at": 0,
+            "client_id": "c",
+            "token_endpoint": "https://auth.example.com/token",
+        },
     )
 
 
@@ -379,7 +445,9 @@ def test_a_server_error_does_not_mark_the_connection(client, monkeypatch):
 
 
 def test_an_expired_token_without_a_refresh_token_needs_reconnecting(client):
-    connection = db.create_connection("buffer", "main", "oauth", {"access_token": "old", "expires_at": 0})
+    connection = db.create_connection(
+        "buffer", "main", "oauth", {"access_token": "old", "expires_at": 0}
+    )
 
     with pytest.raises(ReconnectNeeded):
         asyncio.run(fresh_credentials(connection["id"]))
@@ -393,12 +461,16 @@ def test_reconnecting_keeps_the_connection_and_clears_the_mark(client, monkeypat
 
     class Broker:
         async def complete(self, state, code):
-            flow = PendingFlow("buffer", "main", API_KEY_CAPABILITY, "c", "v", "cb", connection["id"])
+            flow = PendingFlow(
+                "buffer", "main", API_KEY_CAPABILITY, "c", "v", "cb", connection["id"]
+            )
             return flow, {"access_token": "new", "expires_at": 2**40}
 
     monkeypatch.setattr(connectors_module, "_broker_for", lambda request: Broker())
 
-    response = client.get("/api/connectors/oauth/callback?code=x&state=y", follow_redirects=False)
+    response = client.get(
+        "/api/connectors/oauth/callback?code=x&state=y", follow_redirects=False
+    )
 
     assert response.status_code == 307
     [saved] = db.list_connections()
@@ -407,7 +479,9 @@ def test_reconnecting_keeps_the_connection_and_clears_the_mark(client, monkeypat
 
 
 def test_oauth_start_refuses_an_unknown_connection(client):
-    response = client.get("/api/connectors/providers/buffer/oauth/start?connection_id=999")
+    response = client.get(
+        "/api/connectors/providers/buffer/oauth/start?connection_id=999"
+    )
     assert response.status_code == 404
 
 
@@ -418,7 +492,9 @@ def test_older_databases_gain_the_reconnect_column(tmp_path, monkeypatch):
             "CREATE TABLE connections (id INTEGER PRIMARY KEY, provider TEXT, label TEXT,"
             " auth_type TEXT, credentials TEXT, created_at TEXT, updated_at TEXT)"
         )
-        conn.execute("INSERT INTO connections VALUES (1, 'buffer', '', 'api_key', 'x', 'a', 'a')")
+        conn.execute(
+            "INSERT INTO connections VALUES (1, 'buffer', '', 'api_key', 'x', 'a', 'a')"
+        )
     monkeypatch.setattr(db, "DB_PATH", path)
 
     db.init_db()

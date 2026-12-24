@@ -1,4 +1,5 @@
 """The content calendar: every linked influencer's CALENDAR.json, read-only."""
+
 import json
 from datetime import date
 
@@ -53,18 +54,31 @@ def _influencer_posts(influencer: dict, warnings: list[str]) -> list[CalendarPos
     posts = []
     for day, entries in calendar.items():
         if not _is_date_key(day) or not isinstance(entries, list):
-            warnings.append(f"{slug}: skipped {day!r}, not a YYYY-MM-DD date with a list of posts")
+            warnings.append(
+                f"{slug}: skipped {day!r}, not a YYYY-MM-DD date with a list of posts"
+            )
             continue
         for index, entry in enumerate(entries):
             if not isinstance(entry, dict):
-                warnings.append(f"{slug}: skipped post {index + 1} on {day}, it is not an object")
+                warnings.append(
+                    f"{slug}: skipped post {index + 1} on {day}, it is not an object"
+                )
                 continue
             try:
-                posts.append(CalendarPost(
-                    **{**entry, "date": day, "influencer_id": influencer["id"], "influencer_name": influencer["name"]}
-                ))
+                posts.append(
+                    CalendarPost(
+                        **{
+                            **entry,
+                            "date": day,
+                            "influencer_id": influencer["id"],
+                            "influencer_name": influencer["name"],
+                        }
+                    )
+                )
             except ValidationError:
-                warnings.append(f"{slug}: skipped post {index + 1} on {day}, it has missing or invalid fields")
+                warnings.append(
+                    f"{slug}: skipped post {index + 1} on {day}, it has missing or invalid fields"
+                )
     return posts
 
 

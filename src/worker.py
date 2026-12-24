@@ -18,7 +18,9 @@ def run() -> None:
 
     lock = store.acquire_worker_lock()
     if lock is None:
-        print("A background worker is already running for this install; not starting another.")
+        print(
+            "A background worker is already running for this install; not starting another."
+        )
         return
     sys.argv = ["huey_consumer", "src.worker.huey", "-w", "3", "-k", "thread"]
     try:

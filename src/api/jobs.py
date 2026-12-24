@@ -1,6 +1,6 @@
 """API routes for background jobs and scheduled routines."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -14,6 +14,7 @@ router = APIRouter(prefix="/api")
 
 
 # ---------- jobs ----------
+
 
 @router.get("/jobs")
 def list_jobs(limit: int = 50, status: str | None = None):
@@ -32,6 +33,7 @@ def get_job(job_id: int):
 
 
 # ---------- routines ----------
+
 
 class RoutineSpec(BaseModel):
     """What a task does and when: everything about it that can be edited."""
@@ -60,11 +62,15 @@ class RoutineSpec(BaseModel):
 
     @model_validator(mode="after")
     def _day_fits_frequency(self):
-        days = {"daily": None, "weekly": range(0, 7), "monthly": range(1, 32)}[self.frequency]
+        days = {"daily": None, "weekly": range(0, 7), "monthly": range(1, 32)}[
+            self.frequency
+        ]
         if days is None:
             self.day = None
         elif self.day not in days:
-            raise ValueError(f"a {self.frequency} schedule needs a day from {days.start} to {days.stop - 1}")
+            raise ValueError(
+                f"a {self.frequency} schedule needs a day from {days.start} to {days.stop - 1}"
+            )
         return self
 
 
@@ -82,7 +88,7 @@ def save_routine(routine: dict, body: RoutineSpec, active: bool) -> dict:
     next_run_at = routine["next_run_at"]
     # Recounted from now only when needed, so rewording a task cannot skip a run that is due.
     if not spec.items() <= routine.items() or (active and not routine["active"]):
-        next_run_at = schedule.next_run(spec, datetime.now(timezone.utc))
+        next_run_at = schedule.next_run(spec, datetime.now(UTC))
     store.update_routine(routine["id"], body.instruction, spec, active, next_run_at)
     return store.get_routine(routine["id"])
 
@@ -109,7 +115,10 @@ def create_routine(body: RoutineIn):
         raise HTTPException(404, "Influencer not found")
     spec = body.model_dump(include={"frequency", "time", "day", "timezone"})
     routine_id = store.create_routine(
-        body.influencer_id, body.instruction, spec, schedule.next_run(spec, datetime.now(timezone.utc))
+        body.influencer_id,
+        body.instruction,
+        spec,
+        schedule.next_run(spec, datetime.now(UTC)),
     )
     return store.get_routine(routine_id)
 
@@ -130,7 +139,9 @@ def list_runs(routine_id: int):
 def update_routine(routine_id: int, body: RoutinePatch):
     routine = _get_routine(routine_id)
     # Counted from now, so resuming doesn't fire a run that fell due while paused.
-    store.set_routine_active(routine_id, body.active, schedule.next_run(routine, datetime.now(timezone.utc)))
+    store.set_routine_active(
+        routine_id, body.active, schedule.next_run(routine, datetime.now(UTC))
+    )
     return store.get_routine(routine_id)
 
 

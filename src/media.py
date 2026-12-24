@@ -1,4 +1,5 @@
 """Saving generated media."""
+
 import io
 from pathlib import Path
 

@@ -1,4 +1,5 @@
 """Middleware that delivers a rendered video to the model as a HumanMessage."""
+
 from typing import Any
 
 from langchain.agents.middleware import before_model
@@ -29,7 +30,12 @@ def show_render(state: CreatorAgentState, runtime) -> dict[str, Any] | None:
                     "type": "text",
                     "text": "The latest render follows, as a downscaled preview. Review it before downloading the finished version.",
                 },
-                {"type": "video", "source_type": "base64", "data": video, "mime_type": "video/mp4"},
+                {
+                    "type": "video",
+                    "source_type": "base64",
+                    "data": video,
+                    "mime_type": "video/mp4",
+                },
             ],
             additional_kwargs={"lc_source": RENDER_PREVIEW_SOURCE},
         )

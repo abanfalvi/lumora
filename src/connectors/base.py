@@ -1,9 +1,11 @@
 """The contract every scheduling provider implements."""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 # Returns the connection's current credentials, refreshed when they have expired.
 CredentialSource = Callable[[], Awaitable[dict[str, Any]]]
@@ -66,7 +68,9 @@ class SchedulingProvider(ABC):
 
     @abstractmethod
     async def get_tools(
-        self, credentials: dict[str, Any], current_credentials: CredentialSource | None = None
+        self,
+        credentials: dict[str, Any],
+        current_credentials: CredentialSource | None = None,
     ) -> list[Any]:
         """The langchain tools this connection exposes to the agent.
 
@@ -90,7 +94,9 @@ class SchedulingProvider(ABC):
         return None
 
     async def list_channels(self, credentials: dict[str, Any]) -> list[Channel]:
-        raise NotImplementedError(f"{self.display_name} does not expose channel listing yet")
+        raise NotImplementedError(
+            f"{self.display_name} does not expose channel listing yet"
+        )
 
     def read_only_tool_names(self) -> set[str]:
         """Tools that cannot publish. Everything else is treated as
@@ -101,7 +107,9 @@ class SchedulingProvider(ABC):
         """Tools that write, but not to any channel (media uploads)."""
         return set()
 
-    async def target_channels(self, tool_name: str, args: dict[str, Any], tools: list[Any]) -> set[str]:
+    async def target_channels(
+        self, tool_name: str, args: dict[str, Any], tools: list[Any]
+    ) -> set[str]:
         """The ids of the channels this tool call would act on. Empty when they
         can't be told, which the guardrails treat as a reason to refuse."""
         return set()

@@ -1,7 +1,5 @@
 """Dispatching: root thread derivation and job creation + enqueue."""
 
-from types import SimpleNamespace
-
 from src.jobs import dispatch, store, tasks
 
 HEX = "0123456789abcdef0123456789abcdef"

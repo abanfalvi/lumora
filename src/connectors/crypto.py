@@ -3,6 +3,7 @@
 The key comes from CONNECTOR_ENC_KEY in .env. Generate one with:
     python -m src.connectors.crypto
 """
+
 from __future__ import annotations
 
 import json

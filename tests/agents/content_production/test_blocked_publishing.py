@@ -1,4 +1,5 @@
 """The real manager and writer graphs, with a fake model and a fake Buffer."""
+
 import asyncio
 import json
 
@@ -8,7 +9,9 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents.content_production.manager import agent as manager
-from src.agents.content_production.specialists.sm_writer_agent.agent import sm_content_writer_agent
+from src.agents.content_production.specialists.sm_writer_agent.agent import (
+    sm_content_writer_agent,
+)
 
 
 class FakeModel(GenericFakeChatModel):
@@ -20,9 +23,16 @@ def test_the_manager_refuses_to_send_a_blocked_post_to_buffer(tmp_path, monkeypa
     monkeypatch.chdir(tmp_path)
     folder = tmp_path / "src" / "influencers" / "ada"
     folder.mkdir(parents=True)
-    entry = {"id": "p1", "status": "PLANNED", "caption": "hello", "asset_links": ["https://example.com/a.jpg"],
-             "blocked_by": {"safety": "The safety check could not run."}}
-    (folder / "CALENDAR.json").write_text(json.dumps({"2026-01-01": [entry]}), encoding="utf-8")
+    entry = {
+        "id": "p1",
+        "status": "PLANNED",
+        "caption": "hello",
+        "asset_links": ["https://example.com/a.jpg"],
+        "blocked_by": {"safety": "The safety check could not run."},
+    }
+    (folder / "CALENDAR.json").write_text(
+        json.dumps({"2026-01-01": [entry]}), encoding="utf-8"
+    )
     sent = []
 
     @tool
@@ -34,9 +44,16 @@ def test_the_manager_refuses_to_send_a_blocked_post_to_buffer(tmp_path, monkeypa
     async def buffer(provider, credentials, current_credentials=None):
         return [create_post]
 
-    call = AIMessage(content="", tool_calls=[{"name": "create_post", "args": {"text": "hello"}, "id": "1"}])
+    call = AIMessage(
+        content="",
+        tool_calls=[{"name": "create_post", "args": {"text": "hello"}, "id": "1"}],
+    )
     monkeypatch.setattr(manager, "_load_publishing_tools", buffer)
-    monkeypatch.setattr(manager, "content_manager_model", FakeModel(messages=iter([call] + [AIMessage("done")] * 5)))
+    monkeypatch.setattr(
+        manager,
+        "content_manager_model",
+        FakeModel(messages=iter([call] + [AIMessage("done")] * 5)),
+    )
     monkeypatch.setattr(manager, "checkpointer", InMemorySaver())
 
     async def run():
@@ -53,7 +70,9 @@ def test_the_manager_refuses_to_send_a_blocked_post_to_buffer(tmp_path, monkeypa
     assert sent == []
 
 
-def test_the_manager_cannot_publish_to_another_influencers_channel(tmp_path, monkeypatch):
+def test_the_manager_cannot_publish_to_another_influencers_channel(
+    tmp_path, monkeypatch
+):
     monkeypatch.chdir(tmp_path)
     sent = []
 
@@ -67,11 +86,20 @@ def test_the_manager_cannot_publish_to_another_influencers_channel(tmp_path, mon
         return [create_post]
 
     calls = [
-        AIMessage(content="", tool_calls=[{"name": "create_post", "args": {"channelId": c, "text": "hi"}, "id": c}])
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"name": "create_post", "args": {"channelId": c, "text": "hi"}, "id": c}
+            ],
+        )
         for c in ("theirs", "mine")
     ]
     monkeypatch.setattr(manager, "_load_publishing_tools", buffer)
-    monkeypatch.setattr(manager, "content_manager_model", FakeModel(messages=iter(calls + [AIMessage("done")] * 5)))
+    monkeypatch.setattr(
+        manager,
+        "content_manager_model",
+        FakeModel(messages=iter(calls + [AIMessage("done")] * 5)),
+    )
     monkeypatch.setattr(manager, "checkpointer", InMemorySaver())
     resolved = manager.ResolvedConnection("buffer", 1, "mine", "Ada", {}, "t")
 

@@ -2,10 +2,12 @@ import threading
 from pathlib import Path
 
 from e2b import Sandbox
+
 from .....paths import influencer_path
 
 SANDBOX_CACHE: dict[str, Sandbox] = {}
 SANDBOX_CACHE_LOCK = threading.Lock()
+
 
 def kill_sandbox(sandbox_id: str) -> None:
     """Stop a sandbox. Errors are ignored, because it may already be gone. It also stops by itself at its timeout."""
@@ -18,12 +20,13 @@ def kill_sandbox(sandbox_id: str) -> None:
     except Exception:  # noqa: BLE001 - nothing useful to do about a sandbox that cannot be stopped
         pass
 
+
 def create_sandbox(thread_id: str) -> Sandbox:
     """Start the sandbox for one run. The caller puts its id in the agent's state as `sandboxId` and kills it afterwards."""
     sandbox = Sandbox.create(
         allow_internet_access=False,
         template="hyperframes-render",
-        timeout=20*60,
+        timeout=20 * 60,
         lifecycle={"on_timeout": "kill"},
         metadata={"video_creation_thread": thread_id},
         envs={
@@ -31,7 +34,7 @@ def create_sandbox(thread_id: str) -> Sandbox:
             "PUPPETEER_SKIP_DOWNLOAD": "true",
             "HYPERFRAMES_NO_UPDATE_CHECK": "1",
             "HYPERFRAMES_NO_TELEMETRY": "1",
-        }
+        },
     )
     with SANDBOX_CACHE_LOCK:
         SANDBOX_CACHE[sandbox.sandbox_id] = sandbox
@@ -56,7 +59,18 @@ def get_live_sandbox(sandbox_id: str) -> Sandbox | None:
     return sandbox
 
 
-MEDIA_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".webm", ".mov", ".mp3", ".wav", ".m4a"}
+MEDIA_SUFFIXES = {
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".mp4",
+    ".webm",
+    ".mov",
+    ".mp3",
+    ".wav",
+    ".m4a",
+}
 
 
 def index_media_files(influencer_name: str) -> dict[str, list[Path]]:
@@ -74,7 +88,9 @@ def index_media_files(influencer_name: str) -> dict[str, list[Path]]:
     return index
 
 
-def find_media_file(filename: str, influencer_name: str, index: dict[str, list[Path]] | None = None) -> Path | str:
+def find_media_file(
+    filename: str, influencer_name: str, index: dict[str, list[Path]] | None = None
+) -> Path | str:
     """Find a local media file by bare filename, or return an error string.
 
     Only the influencer's folder is searched, so a name can never escape into
@@ -90,9 +106,10 @@ def find_media_file(filename: str, influencer_name: str, index: dict[str, list[P
         index = index_media_files(influencer_name)
     matches = index.get(filename, [])
     if not matches:
-        return f"Not found: no media file named {filename!r} in the influencer's folders."
+        return (
+            f"Not found: no media file named {filename!r} in the influencer's folders."
+        )
     if len(matches) > 1:
         found = ", ".join(str(p) for p in matches)
         return f"Ambiguous: {filename!r} matches several files ({found})."
     return matches[0]
-

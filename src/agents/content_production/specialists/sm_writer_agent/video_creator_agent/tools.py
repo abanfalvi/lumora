@@ -2,20 +2,20 @@ import base64
 import json
 import os
 import shlex
-import fal_client
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, TypeVar
+from typing import TypeVar
 
+import fal_client
 from e2b import CommandExitException, Sandbox
 from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
-from .state import CreatorAgentState
-from ..utils import SANDBOX_CACHE_LOCK, SANDBOX_CACHE, find_media_file
 from ......paths import influencer_path
-
+from ..utils import SANDBOX_CACHE, SANDBOX_CACHE_LOCK, find_media_file
+from .state import CreatorAgentState
 
 T = TypeVar("T")
 
@@ -29,6 +29,7 @@ def _verify_e2b_connection(api_key: str) -> bool:
         return False
     return True
 
+
 def _connect_sandbox(sandbox_id: str, *, refresh: bool = False) -> Sandbox:
     """A handle to a running sandbox, cached. `refresh` replaces the cached handle."""
     if not refresh:
@@ -41,7 +42,10 @@ def _connect_sandbox(sandbox_id: str, *, refresh: bool = False) -> Sandbox:
         SANDBOX_CACHE[sandbox_id] = sandbox
     return sandbox
 
-def _call_sandbox(state: CreatorAgentState, sandbox: Sandbox, op: Callable[[Sandbox], T]) -> T:
+
+def _call_sandbox(
+    state: CreatorAgentState, sandbox: Sandbox, op: Callable[[Sandbox], T]
+) -> T:
     """Run op(sandbox). If it fails, reconnect once and retry, because the cached handle may be stale.
     A command that exits non-zero is a real result, so it is not retried."""
     try:
@@ -51,17 +55,21 @@ def _call_sandbox(state: CreatorAgentState, sandbox: Sandbox, op: Callable[[Sand
     except Exception:
         return op(_connect_sandbox(state["sandbox_id"], refresh=True))
 
+
 def _open_sandbox(runtime: ToolRuntime[None, CreatorAgentState]) -> Sandbox | str:
     """The sandbox for this run, or an error message the tool can return to the model."""
     if not _verify_e2b_connection("E2B_API_KEY"):
         return "This tool needs the E2B API key, which is missing. Say so in your response."
     sandbox_id = runtime.state.get("sandbox_id")
     if not sandbox_id:  # a bug in the caller, not something the model can fix
-        raise RuntimeError("The video creator needs a sandbox_id in its state. Start one with create_sandbox.")
+        raise RuntimeError(
+            "The video creator needs a sandbox_id in its state. Start one with create_sandbox."
+        )
     try:
         return _connect_sandbox(sandbox_id)
     except Exception as error:
         return f"Could not connect to the sandbox: {error}. Say so in your response."
+
 
 def _sandbox_reply(
     runtime: ToolRuntime[None, CreatorAgentState],
@@ -104,7 +112,9 @@ def _read_render_preview(state: CreatorAgentState, sbx: Sandbox, output: str) ->
     )
     try:
         _call_sandbox(state, sbx, lambda s: s.commands.run(cmd, timeout=180))
-        return _call_sandbox(state, sbx, lambda s: s.files.read(preview, format="bytes"))
+        return _call_sandbox(
+            state, sbx, lambda s: s.files.read(preview, format="bytes")
+        )
     except Exception:
         return _call_sandbox(state, sbx, lambda s: s.files.read(output, format="bytes"))
 
@@ -112,7 +122,10 @@ def _read_render_preview(state: CreatorAgentState, sbx: Sandbox, output: str) ->
 def _error_findings(payload: dict) -> list[str]:
     """One line per distinct error. `lint` lists its findings at the top level, `check` under each
     of its sections (lint, runtime, layout and so on), and `check` repeats the lint ones."""
-    sections = [payload, *(value for value in payload.values() if isinstance(value, dict))]
+    sections = [
+        payload,
+        *(value for value in payload.values() if isinstance(value, dict)),
+    ]
     lines: dict[tuple, str] = {}
     for section in sections:
         for finding in section.get("findings") or []:
@@ -120,7 +133,11 @@ def _error_findings(payload: dict) -> list[str]:
                 continue
             code, message = finding.get("code"), str(finding.get("message"))[:300]
             where = f" (line {finding['line']})" if finding.get("line") else ""
-            hint = f" Fix: {str(finding['fixHint'])[:200]}" if finding.get("fixHint") else ""
+            hint = (
+                f" Fix: {str(finding['fixHint'])[:200]}"
+                if finding.get("fixHint")
+                else ""
+            )
             lines.setdefault((code, message), f"- {code}{where}: {message}{hint}")
     return list(lines.values())
 
@@ -141,19 +158,29 @@ def _stage_error(stage: str, error: CommandExitException) -> str:
         err = payload.get("error")
         err = err if isinstance(err, dict) else payload
         reasons = _error_findings(payload)[:8]
-        reasons += [f"{key}: {str(err[key])[:600]}" for key in ("code", "message", "hint") if err.get(key)]
+        reasons += [
+            f"{key}: {str(err[key])[:600]}"
+            for key in ("code", "message", "hint")
+            if err.get(key)
+        ]
         if reasons:
-            return "\n".join([f"The {stage} step failed (exit {error.exit_code}).", *reasons,
-                              "Fix the composition and call render_video again."])
+            return "\n".join(
+                [
+                    f"The {stage} step failed (exit {error.exit_code}).",
+                    *reasons,
+                    "Fix the composition and call render_video again.",
+                ]
+            )
     tail = (out or error.stderr or "")[-800:]
     return f"The {stage} step failed (exit {error.exit_code}):\n{tail}\nFix the composition and call render_video again."
 
 
 class VideoCreatorTools:
-
     @tool
     @staticmethod
-    def write_code(code: str, path: str, runtime: ToolRuntime[None, CreatorAgentState]) -> Command | str:
+    def write_code(
+        code: str, path: str, runtime: ToolRuntime[None, CreatorAgentState]
+    ) -> Command | str:
         "Write a file in the isolated sandbox, such as a composition HTML file"
 
         sbx = _open_sandbox(runtime)
@@ -161,57 +188,89 @@ class VideoCreatorTools:
             return sbx
         try:
             _call_sandbox(runtime.state, sbx, lambda s: s.files.write(path, code))
-            return _sandbox_reply(runtime, f"Saved {path} in the sandbox. Call render_video to render the composition, or read_file to review the file.")
+            return _sandbox_reply(
+                runtime,
+                f"Saved {path} in the sandbox. Call render_video to render the composition, or read_file to review the file.",
+            )
         except Exception as error:
             return _sandbox_reply(runtime, f"Could not write {path}: {error}")
 
     @tool
     @staticmethod
-    def edit_code(path: str, old_code: str, new_code: str, runtime: ToolRuntime[None, CreatorAgentState]) -> Command | str:
+    def edit_code(
+        path: str,
+        old_code: str,
+        new_code: str,
+        runtime: ToolRuntime[None, CreatorAgentState],
+    ) -> Command | str:
         "Edit a file in the sandbox by replacing one exact snippet"
 
         sbx = _open_sandbox(runtime)
         if isinstance(sbx, str):
             return sbx
         try:
-            content = _call_sandbox(runtime.state, sbx, lambda s: s.files.read(path, format="text"))
+            content = _call_sandbox(
+                runtime.state, sbx, lambda s: s.files.read(path, format="text")
+            )
         except Exception:
             entries = sbx.files.list("/home/user")
-            return _sandbox_reply(runtime, f"File not found: {path}. Files in /home/user: {', '.join(entry.name for entry in entries)}") 
+            return _sandbox_reply(
+                runtime,
+                f"File not found: {path}. Files in /home/user: {', '.join(entry.name for entry in entries)}",
+            )
         n_matches = content.count(old_code) if old_code else 0
         if n_matches == 0:
             return f"No edit was made. This text was not found in the file: {old_code}. Read the file first."
         if n_matches > 1:
             return f"No edit was made. This text occurs more than once, so give a longer snippet that occurs once: {old_code}"
         updated_content = content.replace(old_code, new_code, 1)
-        _call_sandbox(runtime.state, sbx, lambda s: s.files.write(path, updated_content))
-        return _sandbox_reply(runtime, f"Saved {path} in the sandbox. Call render_video to render the composition, or read_file to review the file.")
+        _call_sandbox(
+            runtime.state, sbx, lambda s: s.files.write(path, updated_content)
+        )
+        return _sandbox_reply(
+            runtime,
+            f"Saved {path} in the sandbox. Call render_video to render the composition, or read_file to review the file.",
+        )
 
     @tool
     @staticmethod
-    def read_file(path: str, runtime: ToolRuntime[None, CreatorAgentState]) -> Command | str:
+    def read_file(
+        path: str, runtime: ToolRuntime[None, CreatorAgentState]
+    ) -> Command | str:
         "Read a text file from the sandbox and return its content. Images, audio and video cannot be read."
         sbx = _open_sandbox(runtime)
         if isinstance(sbx, str):
             return sbx
         try:
-            data = bytes(_call_sandbox(runtime.state, sbx, lambda s: s.files.read(path, format="bytes")))
+            data = bytes(
+                _call_sandbox(
+                    runtime.state, sbx, lambda s: s.files.read(path, format="bytes")
+                )
+            )
         except Exception:
             entries = sbx.files.list("/home/user")
-            return _sandbox_reply(runtime, f"File not found: {path}. Files in /home/user: {', '.join(entry.name for entry in entries)}")
+            return _sandbox_reply(
+                runtime,
+                f"File not found: {path}. Files in /home/user: {', '.join(entry.name for entry in entries)}",
+            )
         # A media file read as text is hundreds of thousands of tokens that show the model nothing.
         try:
             content = None if b"\0" in data else data.decode("utf-8")
         except UnicodeDecodeError:
             content = None
         if content is None:
-            return _sandbox_reply(runtime, f"{path} is a binary file ({len(data)} bytes), so it cannot be read as text. "
-                                  "Reference it by its path in the composition.")
+            return _sandbox_reply(
+                runtime,
+                f"{path} is a binary file ({len(data)} bytes), so it cannot be read as text. "
+                "Reference it by its path in the composition.",
+            )
         return _sandbox_reply(runtime, content)
 
     @tool
     @staticmethod
-    def upload_media(filename: str, path: str, runtime: ToolRuntime[None, CreatorAgentState]) -> Command | str:
+    def upload_media(
+        filename: str, path: str, runtime: ToolRuntime[None, CreatorAgentState]
+    ) -> Command | str:
         """Copy a named media file from this machine into the sandbox.
 
         Use the exact bare filenames from the brief (like sample_1.jpg). The full local
@@ -227,14 +286,21 @@ class VideoCreatorTools:
             return sbx
         influencer_name = runtime.state.get("influencer_name") or ""
         stored = runtime.state.get("media_index")
-        index = None if stored is None else {name: [Path(p) for p in paths] for name, paths in stored.items()}
+        index = (
+            None
+            if stored is None
+            else {name: [Path(p) for p in paths] for name, paths in stored.items()}
+        )
         source = find_media_file(filename, influencer_name, index)
         if isinstance(source, str):
             return _sandbox_reply(runtime, source)
         try:
             data = source.read_bytes()
             _call_sandbox(runtime.state, sbx, lambda s: s.files.write(path, data))
-            return _sandbox_reply(runtime, f"Copied {filename} into the sandbox as {path} ({len(data)} bytes).")
+            return _sandbox_reply(
+                runtime,
+                f"Copied {filename} into the sandbox as {path} ({len(data)} bytes).",
+            )
         except Exception as error:
             return _sandbox_reply(runtime, f"Could not upload {filename}: {error}")
 
@@ -262,18 +328,29 @@ class VideoCreatorTools:
             ("setup", f"cp {GSAP_PATH} {shlex.quote(project_dir)}/gsap.min.js", 30),
             ("lint", f"hyperframes lint {shlex.quote(project_dir)} --json", 120),
             ("check", f"hyperframes check {shlex.quote(project_dir)} --json", 300),
-            ("render", f"hyperframes render {shlex.quote(project_dir)} --output {shlex.quote(output)} --json", 600),
+            (
+                "render",
+                f"hyperframes render {shlex.quote(project_dir)} --output {shlex.quote(output)} --json",
+                600,
+            ),
         )
         for stage, cmd, timeout in stages:
             try:
-                result = _call_sandbox(runtime.state, sbx, lambda s: s.commands.run(cmd, timeout=timeout))
+                result = _call_sandbox(
+                    runtime.state, sbx, lambda s: s.commands.run(cmd, timeout=timeout)
+                )
             except CommandExitException as error:
                 # A non-zero exit is a real result: hand the stage's error to the model.
                 return _sandbox_reply(runtime, _stage_error(stage, error))
             except Exception as error:
-                return _sandbox_reply(runtime, f"The {stage} step could not run: {error}. Say so in your response.")
+                return _sandbox_reply(
+                    runtime,
+                    f"The {stage} step could not run: {error}. Say so in your response.",
+                )
         try:
-            video_b64 = base64.b64encode(_read_render_preview(runtime.state, sbx, output)).decode("ascii")
+            video_b64 = base64.b64encode(
+                _read_render_preview(runtime.state, sbx, output)
+            ).decode("ascii")
         except Exception as error:
             return _sandbox_reply(
                 runtime,
@@ -290,7 +367,9 @@ class VideoCreatorTools:
 
     @tool
     @staticmethod
-    def download_file(path: str, runtime: ToolRuntime[None, CreatorAgentState]) -> Command | str:
+    def download_file(
+        path: str, runtime: ToolRuntime[None, CreatorAgentState]
+    ) -> Command | str:
         """Upload a finished file from the sandbox.
 
         Call this only for the version you reviewed and approved; intermediate renders
@@ -300,12 +379,16 @@ class VideoCreatorTools:
         if not influencer_name:
             return "This tool needs influencer_name in the state, which is missing. Say so in your response."
         today = datetime.now().strftime("%Y%m%d_%H%M%S")
-        full_output_path = influencer_path(influencer_name, "social_contents", "videos", f"{today}.mp4")
+        full_output_path = influencer_path(
+            influencer_name, "social_contents", "videos", f"{today}.mp4"
+        )
         sbx = _open_sandbox(runtime)
         if isinstance(sbx, str):
             return sbx
         try:
-            file_bytes = _call_sandbox(runtime.state, sbx, lambda s: s.files.read(path, format="bytes"))
+            file_bytes = _call_sandbox(
+                runtime.state, sbx, lambda s: s.files.read(path, format="bytes")
+            )
             full_output_path.parent.mkdir(parents=True, exist_ok=True)
             full_output_path.write_bytes(file_bytes)
             url = fal_client.upload_file(full_output_path)

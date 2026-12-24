@@ -2,9 +2,10 @@ import json
 import re
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import get_args
+
 from ..paths import influencers_dir
 
 DB_PATH = Path("checkpoints/web_app.db")
@@ -12,7 +13,7 @@ INFLUENCERS_DIR = influencers_dir()
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def connect() -> sqlite3.Connection:
@@ -110,9 +111,15 @@ def persona_voice(slug: str) -> str | None:
     path = INFLUENCERS_DIR / slug / "PERSONALITY.md"
     if not path.exists():
         return None
-    match = re.search(r"Selected voice[*\s]*:[*\s]*([a-z]+)", path.read_text(encoding="utf-8"), re.IGNORECASE)
+    match = re.search(
+        r"Selected voice[*\s]*:[*\s]*([a-z]+)",
+        path.read_text(encoding="utf-8"),
+        re.IGNORECASE,
+    )
     written = match.group(1).lower() if match else None
-    return next((name for name in get_args(VOICE_NAMES) if name.lower() == written), None)
+    return next(
+        (name for name in get_args(VOICE_NAMES) if name.lower() == written), None
+    )
 
 
 def import_existing_influencers() -> None:
@@ -121,7 +128,12 @@ def import_existing_influencers() -> None:
     if not INFLUENCERS_DIR.exists():
         return
     with connect() as conn:
-        linked = {row["slug"] for row in conn.execute("SELECT slug FROM influencers WHERE slug IS NOT NULL")}
+        linked = {
+            row["slug"]
+            for row in conn.execute(
+                "SELECT slug FROM influencers WHERE slug IS NOT NULL"
+            )
+        }
         for folder in sorted(INFLUENCERS_DIR.iterdir()):
             if folder.is_dir() and folder.name not in linked:
                 conn.execute(
@@ -145,7 +157,11 @@ def avatar_path(slug: str | None) -> Path | None:
 def _avatar_url(influencer_id: int, slug: str | None) -> str | None:
     path = avatar_path(slug)
     # The modification time in the URL makes browsers refetch a regenerated sample.
-    return f"/api/influencers/{influencer_id}/avatar?v={int(path.stat().st_mtime)}" if path else None
+    return (
+        f"/api/influencers/{influencer_id}/avatar?v={int(path.stat().st_mtime)}"
+        if path
+        else None
+    )
 
 
 def _influencer_dict(row: sqlite3.Row) -> dict:
@@ -162,13 +178,17 @@ def _influencer_dict(row: sqlite3.Row) -> dict:
 
 def list_influencers() -> list[dict]:
     with connect() as conn:
-        rows = conn.execute("SELECT * FROM influencers ORDER BY created_at DESC").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM influencers ORDER BY created_at DESC"
+        ).fetchall()
     return [_influencer_dict(r) for r in rows]
 
 
 def get_influencer(influencer_id: int) -> dict | None:
     with connect() as conn:
-        row = conn.execute("SELECT * FROM influencers WHERE id = ?", (influencer_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM influencers WHERE id = ?", (influencer_id,)
+        ).fetchone()
     return _influencer_dict(row) if row else None
 
 
@@ -184,7 +204,9 @@ def create_influencer(name: str, description: str) -> dict:
 
 def link_influencer(influencer_id: int, slug: str) -> None:
     with connect() as conn:
-        conn.execute("UPDATE influencers SET slug = ? WHERE id = ?", (slug, influencer_id))
+        conn.execute(
+            "UPDATE influencers SET slug = ? WHERE id = ?", (slug, influencer_id)
+        )
 
 
 def delete_influencer(influencer_id: int) -> None:
@@ -201,14 +223,23 @@ def chat_title(text: str) -> str:
 
 
 def _chat_dict(row: sqlite3.Row) -> dict:
-    keys = ("id", "influencer_id", "title", "thread_id", "created_at", "updated_at", "routine_id")
+    keys = (
+        "id",
+        "influencer_id",
+        "title",
+        "thread_id",
+        "created_at",
+        "updated_at",
+        "routine_id",
+    )
     return {key: row[key] for key in keys}
 
 
 def list_chats(influencer_id: int) -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM chats WHERE influencer_id = ? ORDER BY updated_at DESC", (influencer_id,)
+            "SELECT * FROM chats WHERE influencer_id = ? ORDER BY updated_at DESC",
+            (influencer_id,),
         ).fetchall()
     return [_chat_dict(r) for r in rows]
 
@@ -221,17 +252,28 @@ def get_chat(chat_id: int) -> dict | None:
 
 def get_chat_by_thread(thread_id: str) -> dict | None:
     with connect() as conn:
-        row = conn.execute("SELECT * FROM chats WHERE thread_id = ?", (thread_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM chats WHERE thread_id = ?", (thread_id,)
+        ).fetchone()
     return _chat_dict(row) if row else None
 
 
-def create_chat(influencer_id: int, title: str = "New chat", routine_id: int | None = None) -> dict:
+def create_chat(
+    influencer_id: int, title: str = "New chat", routine_id: int | None = None
+) -> dict:
     now = _now()
     with connect() as conn:
         cur = conn.execute(
             "INSERT INTO chats (influencer_id, title, thread_id, created_at, updated_at, routine_id)"
             " VALUES (?, ?, ?, ?, ?, ?)",
-            (influencer_id, title, f"orchestrator::web::{uuid.uuid4().hex}", now, now, routine_id),
+            (
+                influencer_id,
+                title,
+                f"orchestrator::web::{uuid.uuid4().hex}",
+                now,
+                now,
+                routine_id,
+            ),
         )
         chat_id = cur.lastrowid
     return get_chat(chat_id)
@@ -240,22 +282,31 @@ def create_chat(influencer_id: int, title: str = "New chat", routine_id: int | N
 def list_routine_chats(routine_id: int) -> list[dict]:
     """The chats of a scheduled task's runs, newest first."""
     with connect() as conn:
-        rows = conn.execute("SELECT * FROM chats WHERE routine_id = ? ORDER BY id DESC", (routine_id,)).fetchall()
+        rows = conn.execute(
+            "SELECT * FROM chats WHERE routine_id = ? ORDER BY id DESC", (routine_id,)
+        ).fetchall()
     return [_chat_dict(r) for r in rows]
 
 
 def unlink_routine_chats(routine_id: int) -> None:
     """Turn a deleted task's runs into ordinary chats, so none drops out of sight."""
     with connect() as conn:
-        conn.execute("UPDATE chats SET routine_id = NULL WHERE routine_id = ?", (routine_id,))
+        conn.execute(
+            "UPDATE chats SET routine_id = NULL WHERE routine_id = ?", (routine_id,)
+        )
 
 
 def touch_chat(chat_id: int, title: str | None = None) -> None:
     with connect() as conn:
         if title is not None:
-            conn.execute("UPDATE chats SET title = ?, updated_at = ? WHERE id = ?", (title, _now(), chat_id))
+            conn.execute(
+                "UPDATE chats SET title = ?, updated_at = ? WHERE id = ?",
+                (title, _now(), chat_id),
+            )
         else:
-            conn.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (_now(), chat_id))
+            conn.execute(
+                "UPDATE chats SET updated_at = ? WHERE id = ?", (_now(), chat_id)
+            )
 
 
 def last_chat_activity() -> str | None:
@@ -271,9 +322,12 @@ def delete_chat(chat_id: int) -> None:
 
 # ---------- turn log ----------
 
+
 def start_turn(chat_id: int, text: str) -> int:
     with connect() as conn:
-        return conn.execute("INSERT INTO turns (chat_id, text) VALUES (?, ?)", (chat_id, text)).lastrowid
+        return conn.execute(
+            "INSERT INTO turns (chat_id, text) VALUES (?, ?)", (chat_id, text)
+        ).lastrowid
 
 
 def set_turn_start(turn_id: int, earlier: int) -> None:
@@ -288,7 +342,8 @@ def record_turn_event(turn_id: int, event: dict) -> None:
             conn.execute("UPDATE turns SET finished = 1 WHERE id = ?", (turn_id,))
         elif event["type"] in ("tool_call", "step", "message", "error"):
             conn.execute(
-                "INSERT INTO turn_events (turn_id, event) VALUES (?, ?)", (turn_id, json.dumps(event, default=str))
+                "INSERT INTO turn_events (turn_id, event) VALUES (?, ?)",
+                (turn_id, json.dumps(event, default=str)),
             )
 
 
@@ -296,13 +351,15 @@ def record_background_turn(chat_id: int, earlier: int, events: list[dict]) -> No
     """Log a finished run that no user message started, in one transaction, so a
     server restart never finds it half-written. Its empty `text` marks it."""
     logged = any(
-        turn["text"] == "" and turn["earlier"] == earlier and turn["events"] == events for turn in list_turns(chat_id)
+        turn["text"] == "" and turn["earlier"] == earlier and turn["events"] == events
+        for turn in list_turns(chat_id)
     )
     if logged:  # a restart can replay the logging of a run
         return
     with connect() as conn:
         turn_id = conn.execute(
-            "INSERT INTO turns (chat_id, text, earlier, finished) VALUES (?, '', ?, 1)", (chat_id, earlier)
+            "INSERT INTO turns (chat_id, text, earlier, finished) VALUES (?, '', ?, 1)",
+            (chat_id, earlier),
         ).lastrowid
         conn.executemany(
             "INSERT INTO turn_events (turn_id, event) VALUES (?, ?)",
@@ -313,9 +370,17 @@ def record_background_turn(chat_id: int, earlier: int, events: list[dict]) -> No
 def list_turns(chat_id: int) -> list[dict]:
     """The chat's logged turns, oldest first, each with its events."""
     with connect() as conn:
-        turns = [dict(row) for row in conn.execute("SELECT * FROM turns WHERE chat_id = ? ORDER BY id", (chat_id,))]
+        turns = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM turns WHERE chat_id = ? ORDER BY id", (chat_id,)
+            )
+        ]
         for turn in turns:
-            rows = conn.execute("SELECT event FROM turn_events WHERE turn_id = ? ORDER BY id", (turn["id"],))
+            rows = conn.execute(
+                "SELECT event FROM turn_events WHERE turn_id = ? ORDER BY id",
+                (turn["id"],),
+            )
             turn["events"] = [json.loads(row["event"]) for row in rows]
     return turns
 
@@ -324,7 +389,10 @@ def close_unfinished_turns(message: str) -> None:
     """For startup: a turn still unfinished then was cut off with the previous server."""
     with connect() as conn:
         event = json.dumps({"type": "error", "message": message})
-        conn.execute("INSERT INTO turn_events (turn_id, event) SELECT id, ? FROM turns WHERE finished = 0", (event,))
+        conn.execute(
+            "INSERT INTO turn_events (turn_id, event) SELECT id, ? FROM turns WHERE finished = 0",
+            (event,),
+        )
         conn.execute("UPDATE turns SET finished = 1 WHERE finished = 0")
 
 
@@ -332,12 +400,18 @@ def close_unfinished_turns(message: str) -> None:
 # Credentials are encrypted at rest; the crypto import is lazy so importing
 # this module stays light (src.connectors pulls in the MCP client stack).
 
+
 def _connection_dict(row: sqlite3.Row) -> dict:
     keys = ("id", "provider", "label", "auth_type", "created_at", "updated_at")
-    return {**{key: row[key] for key in keys}, "needs_reconnect": bool(row["needs_reconnect"])}
+    return {
+        **{key: row[key] for key in keys},
+        "needs_reconnect": bool(row["needs_reconnect"]),
+    }
 
 
-def create_connection(provider: str, label: str, auth_type: str, credentials: dict) -> dict:
+def create_connection(
+    provider: str, label: str, auth_type: str, credentials: dict
+) -> dict:
     from ..connectors.crypto import encrypt_credentials
 
     now = _now()
@@ -353,13 +427,17 @@ def create_connection(provider: str, label: str, auth_type: str, credentials: di
 
 def get_connection(connection_id: int) -> dict | None:
     with connect() as conn:
-        row = conn.execute("SELECT * FROM connections WHERE id = ?", (connection_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM connections WHERE id = ?", (connection_id,)
+        ).fetchone()
     return _connection_dict(row) if row else None
 
 
 def list_connections() -> list[dict]:
     with connect() as conn:
-        rows = conn.execute("SELECT * FROM connections ORDER BY created_at DESC").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM connections ORDER BY created_at DESC"
+        ).fetchall()
     return [_connection_dict(r) for r in rows]
 
 
@@ -368,7 +446,9 @@ def get_connection_credentials(connection_id: int) -> dict | None:
     from ..connectors.crypto import decrypt_credentials
 
     with connect() as conn:
-        row = conn.execute("SELECT credentials FROM connections WHERE id = ?", (connection_id,)).fetchone()
+        row = conn.execute(
+            "SELECT credentials FROM connections WHERE id = ?", (connection_id,)
+        ).fetchone()
     return decrypt_credentials(row["credentials"]) if row else None
 
 
@@ -377,8 +457,14 @@ def get_connection_with_credentials(connection_id: int) -> tuple[dict, dict] | N
     from ..connectors.crypto import decrypt_credentials
 
     with connect() as conn:
-        row = conn.execute("SELECT * FROM connections WHERE id = ?", (connection_id,)).fetchone()
-    return (_connection_dict(row), decrypt_credentials(row["credentials"])) if row else None
+        row = conn.execute(
+            "SELECT * FROM connections WHERE id = ?", (connection_id,)
+        ).fetchone()
+    return (
+        (_connection_dict(row), decrypt_credentials(row["credentials"]))
+        if row
+        else None
+    )
 
 
 def update_connection_credentials(connection_id: int, credentials: dict) -> None:
@@ -394,7 +480,9 @@ def update_connection_credentials(connection_id: int, credentials: dict) -> None
 
 def mark_needs_reconnect(connection_id: int) -> None:
     with connect() as conn:
-        conn.execute("UPDATE connections SET needs_reconnect = 1 WHERE id = ?", (connection_id,))
+        conn.execute(
+            "UPDATE connections SET needs_reconnect = 1 WHERE id = ?", (connection_id,)
+        )
 
 
 def connection_users(connection_id: int) -> list[str]:
@@ -415,13 +503,18 @@ def delete_connection(connection_id: int) -> None:
 
 def get_influencer_by_slug(slug: str) -> dict | None:
     with connect() as conn:
-        row = conn.execute("SELECT * FROM influencers WHERE slug = ?", (slug,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM influencers WHERE slug = ?", (slug,)
+        ).fetchone()
     return _influencer_dict(row) if row else None
 
 
 # ---------- channel mappings ----------
 
-def set_channel_mapping(influencer_id: int, connection_id: int, channel_id: str, channel_name: str) -> dict:
+
+def set_channel_mapping(
+    influencer_id: int, connection_id: int, channel_id: str, channel_name: str
+) -> dict:
     with connect() as conn:
         conn.execute(
             "INSERT INTO channel_mappings (influencer_id, connection_id, channel_id, channel_name, created_at)"
@@ -448,7 +541,9 @@ def get_channel_mapping(influencer_id: int) -> dict | None:
 
 def delete_channel_mapping(influencer_id: int) -> None:
     with connect() as conn:
-        conn.execute("DELETE FROM channel_mappings WHERE influencer_id = ?", (influencer_id,))
+        conn.execute(
+            "DELETE FROM channel_mappings WHERE influencer_id = ?", (influencer_id,)
+        )
 
 
 def resolve_influencer_connection(slug: str) -> dict | None:

@@ -8,6 +8,7 @@ The build runs on E2B infrastructure and takes a few minutes. Once it
 finishes, sandboxes can be created from the "hyperframes-render" template.
 Resource settings below are sized for 1080p renders; adjust to your plan.
 """
+
 import os
 import sys
 from pathlib import Path

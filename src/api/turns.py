@@ -51,10 +51,14 @@ class Turn:
         self._closed = True
         self._stopped.set()  # a failed turn can leave threads behind too
         if task.cancelled():
-            self._publish({"type": "error", "message": self.stop_message}, {"type": "done"})
+            self._publish(
+                {"type": "error", "message": self.stop_message}, {"type": "done"}
+            )
         elif (error := task.exception()) is not None:
             logger.error("A chat turn failed unexpectedly", exc_info=error)
-            self._publish({"type": "error", "message": FAILED_MESSAGE}, {"type": "done"})
+            self._publish(
+                {"type": "error", "message": FAILED_MESSAGE}, {"type": "done"}
+            )
         else:
             self._publish()
 
@@ -78,7 +82,9 @@ def running(chat_id: int) -> Turn | None:
     return _running.get(chat_id)
 
 
-def start(chat_id: int, events: AsyncIterator[dict], record: Callable[[dict], None]) -> Turn:
+def start(
+    chat_id: int, events: AsyncIterator[dict], record: Callable[[dict], None]
+) -> Turn:
     turn = _running[chat_id] = Turn(events, record)
 
     def forget(_task: asyncio.Task) -> None:

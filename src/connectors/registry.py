@@ -1,4 +1,5 @@
 """The provider registry — the one place a new connector gets added."""
+
 from __future__ import annotations
 
 from .base import SchedulingProvider
@@ -13,7 +14,9 @@ def get_provider(name: str) -> SchedulingProvider:
     try:
         return PROVIDERS[name]()
     except KeyError:
-        raise KeyError(f"Unknown provider: {name!r}. Known: {sorted(PROVIDERS)}") from None
+        raise KeyError(
+            f"Unknown provider: {name!r}. Known: {sorted(PROVIDERS)}"
+        ) from None
 
 
 def list_providers() -> list[SchedulingProvider]:

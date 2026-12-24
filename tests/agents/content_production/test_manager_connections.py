@@ -1,4 +1,5 @@
 """Per-influencer connection resolution and the manager agent cache."""
+
 import asyncio
 import json
 import time
@@ -70,7 +71,9 @@ def token_endpoint(monkeypatch):
         used.append(token)
         await asyncio.sleep(0.01)  # lets a concurrent caller in
         return {
-            **credentials, "access_token": "new", "refresh_token": f"{token}+",
+            **credentials,
+            "access_token": "new",
+            "refresh_token": f"{token}+",
             "expires_at": int(time.time()) + 3600,
         }, True
 
@@ -82,6 +85,7 @@ EXPIRED = {"access_token": "old", "refresh_token": "ref", "expires_at": 0}
 
 
 # ---------- resolution ----------
+
 
 def test_no_slug_resolves_to_none():
     assert run(manager.resolve_for_influencer(None)) is None
@@ -106,7 +110,9 @@ def test_expired_tokens_are_refreshed_and_persisted(connect_zoe, token_endpoint)
     resolved = run(manager.resolve_for_influencer("zoe"))
     assert resolved.credentials["access_token"] == "new"
     assert db.get_connection_credentials(connection_id) == resolved.credentials
-    assert resolved.connection_updated_at == db.get_connection(connection_id)["updated_at"]
+    assert (
+        resolved.connection_updated_at == db.get_connection(connection_id)["updated_at"]
+    )
 
 
 def test_concurrent_callers_share_one_refresh(connect_zoe, token_endpoint):
@@ -125,6 +131,7 @@ def test_concurrent_callers_share_one_refresh(connect_zoe, token_endpoint):
 
 # ---------- provider fallback and channel note ----------
 
+
 def test_unmapped_influencers_fall_back_to_the_env_default(monkeypatch):
     monkeypatch.setenv("BUFFER_API_KEY", "env-key")
     provider, credentials = manager._provider_and_credentials(None)
@@ -140,28 +147,38 @@ def test_channel_note_names_the_connection_and_channel():
 
 # ---------- the channel guard ----------
 
+
 @tool
 def get_post(postId: str) -> list:
     "Read a post, in the shape the MCP adapter returns."
     if postId == "broken":
         raise RuntimeError("Buffer is down")
     channel = {"mine": "chan-1", "other": "chan-2"}.get(postId)
-    return [{"type": "text", "id": "lc_1", "text": json.dumps({"post": {"id": postId, "channelId": channel}})}]
+    return [
+        {
+            "type": "text",
+            "id": "lc_1",
+            "text": json.dumps({"post": {"id": postId, "channelId": channel}}),
+        }
+    ]
 
 
-@pytest.mark.parametrize("name, args, allowed", [
-    ("create_post", {"channelId": "chan-1", "text": "hi"}, True),
-    ("create_post", {"channelId": "chan-2", "text": "hi"}, False),
-    ("create_post", {"text": "hi"}, False),
-    ("edit_post", {"postId": "mine"}, True),
-    ("delete_post", {"postId": "other"}, False),
-    ("delete_post", {"postId": "unknown", "channelId": "chan-1"}, False),
-    ("delete_post", {"postId": "broken"}, False),
-    ("new_tool", {"input": {"channelIds": ["chan-1", "chan-2"]}}, False),
-    ("list_posts", {"organizationId": "o"}, True),
-    ("upload_asset", {"organizationId": "o"}, True),
-    ("mark_posted", {"content_id": "p1"}, True),
-])
+@pytest.mark.parametrize(
+    "name, args, allowed",
+    [
+        ("create_post", {"channelId": "chan-1", "text": "hi"}, True),
+        ("create_post", {"channelId": "chan-2", "text": "hi"}, False),
+        ("create_post", {"text": "hi"}, False),
+        ("edit_post", {"postId": "mine"}, True),
+        ("delete_post", {"postId": "other"}, False),
+        ("delete_post", {"postId": "unknown", "channelId": "chan-1"}, False),
+        ("delete_post", {"postId": "broken"}, False),
+        ("new_tool", {"input": {"channelIds": ["chan-1", "chan-2"]}}, False),
+        ("list_posts", {"organizationId": "o"}, True),
+        ("upload_asset", {"organizationId": "o"}, True),
+        ("mark_posted", {"content_id": "p1"}, True),
+    ],
+)
 def test_publishing_stays_on_the_influencers_channel(name, args, allowed):
     async def handler(request):
         return "ran"
@@ -175,6 +192,7 @@ def test_publishing_stays_on_the_influencers_channel(name, args, allowed):
 
 
 # ---------- the agent cache ----------
+
 
 async def _no_resolution(slug):
     return None
@@ -203,8 +221,11 @@ def test_cache_separates_influencers_and_rebuilds_on_remapping(monkeypatch):
         return _resolved(channel_id=channels[slug])
 
     monkeypatch.setattr(manager, "resolve_for_influencer", fake_resolve)
-    monkeypatch.setattr(manager, "build_content_manager_agent",
-                        lambda influencer_name=None, resolved=None: _fake_build(influencer_name))
+    monkeypatch.setattr(
+        manager,
+        "build_content_manager_agent",
+        lambda influencer_name=None, resolved=None: _fake_build(influencer_name),
+    )
 
     zoe_first = run(manager.get_content_manager_agent("zoe"))
     ada = run(manager.get_content_manager_agent("ada"))
@@ -216,7 +237,9 @@ def test_cache_separates_influencers_and_rebuilds_on_remapping(monkeypatch):
     assert run(manager.get_content_manager_agent("zoe")) is not zoe_first
 
 
-def test_a_refreshed_token_replaces_the_cached_agent(connect_zoe, token_endpoint, monkeypatch):
+def test_a_refreshed_token_replaces_the_cached_agent(
+    connect_zoe, token_endpoint, monkeypatch
+):
     connection_id = connect_zoe({**EXPIRED, "expires_at": int(time.time()) + 3600})
 
     async def fake_build(influencer_name=None, resolved=None):

@@ -1,4 +1,5 @@
 """OAuth 2.1 helpers for providers that support it"""
+
 from __future__ import annotations
 
 import base64
@@ -24,7 +25,9 @@ def generate_pkce() -> tuple[str, str]:
     return verifier, challenge
 
 
-async def register_client(capability: AuthCapability, client_name: str, redirect_uri: str) -> dict:
+async def register_client(
+    capability: AuthCapability, client_name: str, redirect_uri: str
+) -> dict:
     """Dynamic client registration (RFC 7591). Returns the client metadata."""
     async with httpx.AsyncClient(timeout=15.0) as client:
         response = await client.post(
@@ -43,7 +46,11 @@ async def register_client(capability: AuthCapability, client_name: str, redirect
 
 
 def build_authorize_url(
-    capability: AuthCapability, client_id: str, redirect_uri: str, state: str, challenge: str
+    capability: AuthCapability,
+    client_id: str,
+    redirect_uri: str,
+    state: str,
+    challenge: str,
 ) -> str:
     params = {
         "response_type": "code",
@@ -58,7 +65,11 @@ def build_authorize_url(
 
 
 async def exchange_code(
-    capability: AuthCapability, client_id: str, redirect_uri: str, code: str, verifier: str
+    capability: AuthCapability,
+    client_id: str,
+    redirect_uri: str,
+    code: str,
+    verifier: str,
 ) -> dict:
     """Swap the authorization code for tokens (public client, PKCE)."""
     async with httpx.AsyncClient(timeout=15.0) as client:
@@ -76,7 +87,9 @@ async def exchange_code(
         return response.json()
 
 
-def credentials_from_token(token: dict, client_id: str, capability: AuthCapability) -> dict:
+def credentials_from_token(
+    token: dict, client_id: str, capability: AuthCapability
+) -> dict:
     return {
         "access_token": token["access_token"],
         "refresh_token": token.get("refresh_token"),
@@ -110,7 +123,9 @@ async def refresh_if_expired(credentials: dict) -> tuple[dict, bool]:
     Without a refresh token there is nothing to do. Raises ReconnectNeeded
     when the provider rejects the refresh token or the client for good.
     """
-    if credentials.get("expires_at", 0) > time.time() + 60 or not credentials.get("refresh_token"):
+    if credentials.get("expires_at", 0) > time.time() + 60 or not credentials.get(
+        "refresh_token"
+    ):
         return credentials, False
     async with httpx.AsyncClient(timeout=15.0) as client:
         response = await client.post(
@@ -146,7 +161,9 @@ class PendingFlow:
     client_id: str
     code_verifier: str
     redirect_uri: str
-    connection_id: int | None = None  # set when signing in again to an existing connection
+    connection_id: int | None = (
+        None  # set when signing in again to an existing connection
+    )
 
 
 class OAuthBroker:
@@ -164,7 +181,9 @@ class OAuthBroker:
         capability = await provider.discover_auth()
         if capability.kind != "oauth" or not capability.registration_endpoint:
             raise RuntimeError(f"{provider.display_name} does not support OAuth")
-        registration = await register_client(capability, provider.display_name, self.callback_url)
+        registration = await register_client(
+            capability, provider.display_name, self.callback_url
+        )
         verifier, challenge = generate_pkce()
         state = secrets.token_urlsafe(16)
         self._pending[state] = PendingFlow(
@@ -176,14 +195,24 @@ class OAuthBroker:
             redirect_uri=self.callback_url,
             connection_id=connection_id,
         )
-        return build_authorize_url(capability, registration["client_id"], self.callback_url, state, challenge)
+        return build_authorize_url(
+            capability, registration["client_id"], self.callback_url, state, challenge
+        )
 
     async def complete(self, state: str, code: str) -> tuple[PendingFlow, dict]:
         """Exchange the code for tokens. Returns (the finished flow, credentials)."""
         pending = self._pending.pop(state, None)
         if pending is None:
-            raise RuntimeError("Unknown or expired OAuth state; start the connection again.")
+            raise RuntimeError(
+                "Unknown or expired OAuth state; start the connection again."
+            )
         token = await exchange_code(
-            pending.capability, pending.client_id, pending.redirect_uri, code, pending.code_verifier
+            pending.capability,
+            pending.client_id,
+            pending.redirect_uri,
+            code,
+            pending.code_verifier,
         )
-        return pending, credentials_from_token(token, pending.client_id, pending.capability)
+        return pending, credentials_from_token(
+            token, pending.client_id, pending.capability
+        )

@@ -12,19 +12,26 @@ def _settings() -> dict:
     groups = []
     for group_id, group in models.GROUPS.items():
         options = [
-            {"id": option["id"], "name": option["name"], "price": option["price"].get(group.output)}
+            {
+                "id": option["id"],
+                "name": option["name"],
+                "price": option["price"].get(group.output),
+            }
             for option in models.options(group_id)
         ]
         selected = models.model_for(group_id)
-        groups.append({
-            "id": group_id,
-            "label": group.label,
-            "used_by": group.used_by,
-            "model": selected,
-            # A provider can withdraw a model that was chosen earlier.
-            "listed": catalog["fetched_at"] is None or any(option["id"] == selected for option in options),
-            "options": options,
-        })
+        groups.append(
+            {
+                "id": group_id,
+                "label": group.label,
+                "used_by": group.used_by,
+                "model": selected,
+                # A provider can withdraw a model that was chosen earlier.
+                "listed": catalog["fetched_at"] is None
+                or any(option["id"] == selected for option in options),
+                "options": options,
+            }
+        )
     return {"groups": groups, "fetched_at": catalog["fetched_at"]}
 
 
@@ -42,7 +49,11 @@ def get_orchestrator_model():
     """The model the orchestrator currently runs on, with its display name."""
     selected = models.model_for(ORCHESTRATOR_GROUP)
     name = next(
-        (option["name"] for option in models.options(ORCHESTRATOR_GROUP) if option["id"] == selected),
+        (
+            option["name"]
+            for option in models.options(ORCHESTRATOR_GROUP)
+            if option["id"] == selected
+        ),
         selected,
     )
     return {"id": selected, "name": name}

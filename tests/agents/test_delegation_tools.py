@@ -9,13 +9,16 @@ import asyncio
 import json
 
 import pytest
-
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, ToolMessage
 
 from src.agents.content_production import manager
-from src.agents.content_production.specialists.sm_writer_agent.state import ContentCreatorState
-from src.agents.content_production.specialists.sm_writer_agent.tools import AgentTools as WriterTools
+from src.agents.content_production.specialists.sm_writer_agent.state import (
+    ContentCreatorState,
+)
+from src.agents.content_production.specialists.sm_writer_agent.tools import (
+    AgentTools as WriterTools,
+)
 from src.jobs import dispatch
 from src.orchestration.state import OrchestratorState
 from src.orchestration.tools import AgentTools as OrchestratorTools
@@ -38,7 +41,11 @@ def run_video_tool(brief: dict, content_id: str = "post-1") -> str:
     )
     # .invoke, not .ainvoke: the content manager calls the writer synchronously.
     state = agent.invoke(
-        {"messages": "make a video", "influencer_name": "zoe", "content_id": content_id},
+        {
+            "messages": "make a video",
+            "influencer_name": "zoe",
+            "content_id": content_id,
+        },
         config={"configurable": {"thread_id": WRITER_THREAD}},
     )
     return tool_result(state)
@@ -51,7 +58,11 @@ def calendar(tmp_path, monkeypatch):
     folder = tmp_path / "src/influencers/zoe"
     folder.mkdir(parents=True)
     path = folder / "CALENDAR.json"
-    path.write_text(json.dumps({"2026-01-01": [{"id": "post-1", "caption": "hi", "asset_links": []}]}))
+    path.write_text(
+        json.dumps(
+            {"2026-01-01": [{"id": "post-1", "caption": "hi", "asset_links": []}]}
+        )
+    )
     return path
 
 
@@ -77,19 +88,27 @@ def test_video_tool_dispatches_a_job(monkeypatch, calendar):
     assert payload["parent_thread"] == WRITER_THREAD
     assert callback_thread == ROOT
     assert payload["content_id"] == "post-1"
-    assert "video" in entry(calendar)["blocked_by"]  # not publishable until it is in and checked
+    assert (
+        "video" in entry(calendar)["blocked_by"]
+    )  # not publishable until it is in and checked
 
 
 def test_video_tool_needs_a_calendar_entry(monkeypatch, calendar):
-    monkeypatch.setattr(dispatch, "dispatch", lambda *a, **k: pytest.fail("no job should start"))
+    monkeypatch.setattr(
+        dispatch, "dispatch", lambda *a, **k: pytest.fail("no job should start")
+    )
 
     assert "No calendar entry" in run_video_tool({"goal": "g"}, content_id="nope")
 
 
 def test_video_tool_refuses_a_missing_file(monkeypatch, calendar):
-    monkeypatch.setattr(dispatch, "dispatch", lambda *a, **k: pytest.fail("no job should start"))
+    monkeypatch.setattr(
+        dispatch, "dispatch", lambda *a, **k: pytest.fail("no job should start")
+    )
 
-    result = run_video_tool({"goal": "g", "media": [{"filename": "gone.jpg", "context": "her"}]})
+    result = run_video_tool(
+        {"goal": "g", "media": [{"filename": "gone.jpg", "context": "her"}]}
+    )
 
     assert "Not found" in result
 
@@ -98,7 +117,10 @@ def test_content_production_tool_runs_the_manager(monkeypatch):
     class FakeManager:
         async def astream(self, inputs, config, stream_mode):
             self.thread_id = config["configurable"]["thread_id"]
-            yield "values", {"messages": [AIMessage(content=f"did: {inputs['messages']}")]}
+            yield (
+                "values",
+                {"messages": [AIMessage(content=f"did: {inputs['messages']}")]},
+            )
 
     fake = FakeManager()
 
@@ -108,7 +130,9 @@ def test_content_production_tool_runs_the_manager(monkeypatch):
     monkeypatch.setattr(manager, "get_content_manager_agent", get_manager)
     tool = OrchestratorTools.call_content_production_manager
     agent = create_agent(
-        model=scripted(calls(tool.name, {"instruction": "plan the week"}), AIMessage(content="ok")),
+        model=scripted(
+            calls(tool.name, {"instruction": "plan the week"}), AIMessage(content="ok")
+        ),
         tools=[tool],
         state_schema=OrchestratorState,
     )

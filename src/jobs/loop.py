@@ -18,7 +18,9 @@ def _get_loop() -> asyncio.AbstractEventLoop:
     with _lock:
         if _loop is None:
             _loop = asyncio.new_event_loop()
-            _thread = threading.Thread(target=_loop.run_forever, name="lumora-jobs-loop", daemon=True)
+            _thread = threading.Thread(
+                target=_loop.run_forever, name="lumora-jobs-loop", daemon=True
+            )
             _thread.start()
         return _loop
 
@@ -43,7 +45,9 @@ def shutdown() -> None:
         if _loop is None:
             return
         try:
-            asyncio.run_coroutine_threadsafe(_close_checkpointers(), _loop).result(timeout=10)
+            asyncio.run_coroutine_threadsafe(_close_checkpointers(), _loop).result(
+                timeout=10
+            )
         finally:
             _loop.call_soon_threadsafe(_loop.stop)
             _thread.join(timeout=10)

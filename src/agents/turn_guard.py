@@ -28,8 +28,14 @@ class TurnGuard(AgentMiddleware):
             repaired.append(message)
             if isinstance(message, AIMessage):
                 repaired += [
-                    ToolMessage(content=INTERRUPTED, name=call["name"], tool_call_id=call["id"], status="error")
-                    for call in message.tool_calls if call["id"] not in answered
+                    ToolMessage(
+                        content=INTERRUPTED,
+                        name=call["name"],
+                        tool_call_id=call["id"],
+                        status="error",
+                    )
+                    for call in message.tool_calls
+                    if call["id"] not in answered
                 ]
         if len(repaired) == len(messages):
             return None

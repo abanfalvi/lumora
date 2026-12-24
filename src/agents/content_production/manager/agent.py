@@ -1,38 +1,40 @@
 # Content Production Manager Agent
 # Aim: Coordinate the work in the department
-from dotenv import load_dotenv
 from pathlib import Path
 
+from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelFallbackMiddleware
 
 from ....connectors import get_provider
-from ....connectors.resolve import ResolvedConnection, fresh_credentials, resolve_for_influencer
+from ....connectors.resolve import (
+    ResolvedConnection,
+    fresh_credentials,
+    resolve_for_influencer,
+)
+from ....memory_store import shared_memory_store
 from ....models import chat_model, fallback_models
 from ....tracing import prompt_link, track, versioned_prompt
 from ...turn_guard import TurnGuard
 from ..utils import checkpointer
-from ....memory_store import shared_memory_store
-from .state import ManagerState
-from .tools import ManagerTools
 from .guardrails import (
     make_channel_guard,
     make_output_redactor,
     make_refuse_blocked_posts,
     verify_end,
 )
+from .state import ManagerState
+from .tools import ManagerTools
 
 load_dotenv()
 
-content_manager_model = chat_model(
-    "reasoning",
-    temperature=0.2,
-    max_tokens=2048
-)
+content_manager_model = chat_model("reasoning", temperature=0.2, max_tokens=2048)
 
 model_fallback = ModelFallbackMiddleware(*fallback_models("reasoning"))
 
-SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("content_manager/system", Path(__file__).parents[1] / "SYSTEM_PROMPT.md")
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt(
+    "content_manager/system", Path(__file__).parents[1] / "SYSTEM_PROMPT.md"
+)
 
 # The manager's own tools. Publishing tools come from the influencer's
 # connection and are added at build time.
@@ -78,7 +80,9 @@ def _current_credentials(resolved: ResolvedConnection | None):
     async def current() -> dict:
         fresh = await fresh_credentials(resolved.connection_id)
         if fresh is None:
-            raise RuntimeError("The publishing connection was deleted; choose another one.")
+            raise RuntimeError(
+                "The publishing connection was deleted; choose another one."
+            )
         return fresh[0]
 
     return current
@@ -89,8 +93,14 @@ async def build_content_manager_agent(
     resolved: ResolvedConnection | None = None,
 ):
     provider, credentials = _provider_and_credentials(resolved)
-    publishing_tools = await _load_publishing_tools(provider, credentials, _current_credentials(resolved))
-    channel_guard = [make_channel_guard(resolved.channel_id, provider, publishing_tools)] if resolved else []
+    publishing_tools = await _load_publishing_tools(
+        provider, credentials, _current_credentials(resolved)
+    )
+    channel_guard = (
+        [make_channel_guard(resolved.channel_id, provider, publishing_tools)]
+        if resolved
+        else []
+    )
     agent = create_agent(
         model=content_manager_model,
         tools=[*_LOCAL_TOOLS, *publishing_tools],
@@ -108,7 +118,7 @@ async def build_content_manager_agent(
         ],
         checkpointer=checkpointer,
         store=shared_memory_store,
-        )
+    )
     return track(agent)
 
 

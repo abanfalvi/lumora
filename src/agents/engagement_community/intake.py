@@ -8,12 +8,11 @@ worker (src/jobs/tasks.py), so nothing here imports the agent.
 import hashlib
 import json
 import os
-from typing import Optional
 
 from ...jobs import dispatch, store
 
 
-def resolve_influencer_name(account_id: str) -> Optional[str]:
+def resolve_influencer_name(account_id: str) -> str | None:
     """Reverse-lookup which influencer an Instagram/Threads account id belongs to,
     by scanning env vars for a matching *_INSTAGRAM_USER_ID / *_THREADS_USER_ID."""
     for key, value in os.environ.items():
@@ -33,7 +32,9 @@ def event_key(platform: str, change: dict) -> str:
     native_id = value.get("id") or change.get("id")
     if native_id:
         return f"{platform}:{native_id}"
-    digest = hashlib.sha256(json.dumps(change, sort_keys=True).encode()).hexdigest()[:16]
+    digest = hashlib.sha256(json.dumps(change, sort_keys=True).encode()).hexdigest()[
+        :16
+    ]
     return f"{platform}:hash:{digest}"
 
 
@@ -41,7 +42,10 @@ def _is_own(influencer_name: str, change: dict) -> bool:
     """Whether the influencer's own account wrote this, as it does when the agent replies.
     Instagram marks such a comment with the account id or with self_ig_scoped_id."""
     author = (change.get("value") or {}).get("from") or {}
-    return "self_ig_scoped_id" in author or resolve_influencer_name(author.get("id", "")) == influencer_name
+    return (
+        "self_ig_scoped_id" in author
+        or resolve_influencer_name(author.get("id", "")) == influencer_name
+    )
 
 
 def enqueue(influencer_name: str, platform: str, change: dict) -> bool:

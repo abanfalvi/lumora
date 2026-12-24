@@ -30,12 +30,16 @@ def _skills_dir(agent: str) -> Path:
 
 def _skill_path(agent: str, skill_id: str) -> Path:
     if not _SKILL_ID.match(skill_id):
-        raise HTTPException(400, "Skill ids are uppercase letters, digits and underscores")
+        raise HTTPException(
+            400, "Skill ids are uppercase letters, digits and underscores"
+        )
     return _skills_dir(agent) / f"{skill_id}.md"
 
 
 def _normalize_id(name: str) -> str:
-    return re.sub(r"[^A-Z0-9_]", "", name.strip().upper().replace(" ", "_").replace("-", "_"))
+    return re.sub(
+        r"[^A-Z0-9_]", "", name.strip().upper().replace(" ", "_").replace("-", "_")
+    )
 
 
 def _parse(content: str) -> frontmatter.Post:
@@ -45,8 +49,13 @@ def _parse(content: str) -> frontmatter.Post:
         post = frontmatter.loads(content)
     except Exception as exc:
         raise HTTPException(422, f"The frontmatter isn't valid YAML: {exc}")
-    if not str(post.metadata.get("name", "")).strip() or not str(post.metadata.get("description", "")).strip():
-        raise HTTPException(422, "The skill needs YAML frontmatter with a `name` and a `description`")
+    if (
+        not str(post.metadata.get("name", "")).strip()
+        or not str(post.metadata.get("description", "")).strip()
+    ):
+        raise HTTPException(
+            422, "The skill needs YAML frontmatter with a `name` and a `description`"
+        )
     if not post.content.strip():
         raise HTTPException(422, "The skill has no body after its frontmatter")
     return post
@@ -73,14 +82,16 @@ def list_agents():
     agents = []
     for agent, (department, label, loads_skills) in SKILL_AGENTS.items():
         folder = _skills_dir(agent)
-        agents.append({
-            "id": agent,
-            "label": label,
-            "department": department,
-            "department_label": DEPARTMENT_LABELS[department],
-            "loads_skills": loads_skills,
-            "skill_count": len(list(folder.glob("*.md"))) if folder.exists() else 0,
-        })
+        agents.append(
+            {
+                "id": agent,
+                "label": label,
+                "department": department,
+                "department_label": DEPARTMENT_LABELS[department],
+                "loads_skills": loads_skills,
+                "skill_count": len(list(folder.glob("*.md"))) if folder.exists() else 0,
+            }
+        )
     return agents
 
 
@@ -113,7 +124,9 @@ def create_skill(body: SkillIn):
     post = _parse(body.content)
     skill_id = _normalize_id(str(post.metadata["name"]))
     if not skill_id:
-        raise HTTPException(422, "The skill's `name` needs at least one letter or digit")
+        raise HTTPException(
+            422, "The skill's `name` needs at least one letter or digit"
+        )
     path = _skill_path(body.agent, skill_id)
     if path.exists() and not body.overwrite:
         raise HTTPException(409, f"{body.agent} already has a skill named {skill_id}")

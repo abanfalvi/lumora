@@ -16,7 +16,6 @@ from src.orchestration import utils as orchestration_utils
 from src.orchestration.state import OrchestratorState
 from tests.fakes import calls, scripted
 
-
 DAILY = {"frequency": "daily", "time": "09:00", "day": None, "timezone": "UTC"}
 
 
@@ -78,7 +77,9 @@ def test_delivered_reply_shows_after_earlier_chat_turns(app_state, monkeypatch):
     # A turn the user already had in the web app.
     turn_id = db.start_turn(app_state["id"], "make me a video")
     db.set_turn_start(turn_id, 0)
-    db.record_turn_event(turn_id, {"type": "message", "role": "assistant", "content": "started"})
+    db.record_turn_event(
+        turn_id, {"type": "message", "role": "assistant", "content": "started"}
+    )
     db.record_turn_event(turn_id, {"type": "done"})
 
     tasks._deliver_result_job(finished_job(app_state, "url"))
@@ -93,7 +94,9 @@ def test_delivered_reply_shows_after_earlier_chat_turns(app_state, monkeypatch):
 
 def test_routine_reply_shows_in_the_chat(app_state, monkeypatch):
     use_orchestrator(monkeypatch, "posted today's photo")
-    routine_id = store.create_routine(app_state["influencer_id"], "post", DAILY, "2999-01-01T00:00:00+00:00")
+    routine_id = store.create_routine(
+        app_state["influencer_id"], "post", DAILY, "2999-01-01T00:00:00+00:00"
+    )
     job_id = store.create_job(
         "routine_turn",
         {"routine_id": routine_id, "chat_id": app_state["id"], "instruction": "post"},
@@ -146,7 +149,9 @@ def use_agent(monkeypatch, replies, tools=()):
 def thread_messages(chat_row: dict) -> list:
     async def read():
         agent = await orchestration_agent.get_orchestrator_agent()
-        snapshot = await agent.aget_state({"configurable": {"thread_id": chat_row["thread_id"]}})
+        snapshot = await agent.aget_state(
+            {"configurable": {"thread_id": chat_row["thread_id"]}}
+        )
         return snapshot.values["messages"]
 
     return loop.run(read())
@@ -161,9 +166,15 @@ def test_a_run_that_already_acted_is_not_repeated(app_state, monkeypatch):
         published.append(1)
         return "published"
 
-    use_agent(monkeypatch, [calls("publish", {}), RuntimeError("model down"), calls("publish", {})], [publish])
+    use_agent(
+        monkeypatch,
+        [calls("publish", {}), RuntimeError("model down"), calls("publish", {})],
+        [publish],
+    )
     rescheduled = []
-    monkeypatch.setattr(tasks.deliver_result, "schedule", lambda *a, **k: rescheduled.append(a))
+    monkeypatch.setattr(
+        tasks.deliver_result, "schedule", lambda *a, **k: rescheduled.append(a)
+    )
     job_id = finished_job(app_state, "url")
 
     tasks._deliver_result_job(job_id)
@@ -177,7 +188,9 @@ def test_a_run_that_already_acted_is_not_repeated(app_state, monkeypatch):
     assert [item["type"] for item in items] == ["tool_call", "error"]
 
 
-def test_a_run_that_did_nothing_is_retried_without_repeating_the_message(app_state, monkeypatch):
+def test_a_run_that_did_nothing_is_retried_without_repeating_the_message(
+    app_state, monkeypatch
+):
     use_agent(monkeypatch, [RuntimeError("model down"), AIMessage(content="ready")])
     monkeypatch.setattr(tasks.deliver_result, "schedule", lambda *a, **k: None)
     job_id = finished_job(app_state, "url")
@@ -218,8 +231,14 @@ def test_replaying_a_logged_run_does_not_show_it_twice(app_state, monkeypatch):
 
 
 def routine_job(chat_row: dict) -> int:
-    routine_id = store.create_routine(chat_row["influencer_id"], "post", DAILY, "2999-01-01T00:00:00+00:00")
-    payload = {"routine_id": routine_id, "chat_id": chat_row["id"], "instruction": "post"}
+    routine_id = store.create_routine(
+        chat_row["influencer_id"], "post", DAILY, "2999-01-01T00:00:00+00:00"
+    )
+    payload = {
+        "routine_id": routine_id,
+        "chat_id": chat_row["id"],
+        "instruction": "post",
+    }
     return store.create_job("routine_turn", payload, chat_row["thread_id"])
 
 
@@ -234,26 +253,38 @@ def routine_job(chat_row: dict) -> int:
 )
 def test_the_voice_is_read_from_the_persona_file(app_state, written, voice):
     (db.INFLUENCERS_DIR / "zoe").mkdir(parents=True)
-    (db.INFLUENCERS_DIR / "zoe" / "PERSONALITY.md").write_text(f"## 6. Voice Profile\n{written}\n", encoding="utf-8")
+    (db.INFLUENCERS_DIR / "zoe" / "PERSONALITY.md").write_text(
+        f"## 6. Voice Profile\n{written}\n", encoding="utf-8"
+    )
 
     assert db.persona_voice("zoe") == voice
 
 
-def test_a_routine_on_a_chat_without_messages_knows_the_influencer(app_state, monkeypatch):
+def test_a_routine_on_a_chat_without_messages_knows_the_influencer(
+    app_state, monkeypatch
+):
     use_orchestrator(monkeypatch, "posted")
     # The persona was made in another chat, so only her files say which voice is hers.
     (db.INFLUENCERS_DIR / "zoe").mkdir(parents=True)
-    (db.INFLUENCERS_DIR / "zoe" / "PERSONALITY.md").write_text("- **Selected voice:** Leda\n", encoding="utf-8")
+    (db.INFLUENCERS_DIR / "zoe" / "PERSONALITY.md").write_text(
+        "- **Selected voice:** Leda\n", encoding="utf-8"
+    )
 
     tasks._run_routine_turn_job(routine_job(app_state))
 
     async def read():
         agent = await orchestration_agent.get_orchestrator_agent()
-        return (await agent.aget_state({"configurable": {"thread_id": app_state["thread_id"]}})).values
+        return (
+            await agent.aget_state(
+                {"configurable": {"thread_id": app_state["thread_id"]}}
+            )
+        ).values
 
     values = loop.run(read())
     assert (values["influencer_name"], values["voice_name"]) == ("zoe", "Leda")
-    assert values["messages"][0].content.startswith("[Active influencer: zoe]\n\n[Scheduled routine #")
+    assert values["messages"][0].content.startswith(
+        "[Active influencer: zoe]\n\n[Scheduled routine #"
+    )
     assert shown(app_state) == [("assistant", "posted")]
 
 

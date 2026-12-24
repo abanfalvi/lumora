@@ -10,7 +10,9 @@ from src.jobs import store, tasks
 from tests.fakes import calls
 
 
-def make_event_job(influencer: str = "zoe", status: str = "queued", attempts: int = 0) -> int:
+def make_event_job(
+    influencer: str = "zoe", status: str = "queued", attempts: int = 0
+) -> int:
     payload = {
         "influencer_name": influencer,
         "platform": "instagram",
@@ -84,7 +86,10 @@ def test_claim_event_prunes_old_claims():
 
     assert store.claim_event("instagram:new", "instagram", "zoe") is True
     with store.connect() as conn:
-        keys = [row["event_key"] for row in conn.execute("SELECT event_key FROM webhook_events")]
+        keys = [
+            row["event_key"]
+            for row in conn.execute("SELECT event_key FROM webhook_events")
+        ]
     assert keys == ["instagram:new"]
 
 
@@ -117,7 +122,9 @@ def test_interrupted_engagement_jobs_finds_only_cut_off_events():
     store.set_job_running(video)
     store.fail_running_jobs(tasks.INTERRUPTED_ERROR)
 
-    found = store.interrupted_engagement_jobs(tasks.INTERRUPTED_ERROR, tasks.MAX_ENGAGEMENT_ATTEMPTS)
+    found = store.interrupted_engagement_jobs(
+        tasks.INTERRUPTED_ERROR, tasks.MAX_ENGAGEMENT_ATTEMPTS
+    )
     assert found == [cut_off]
     assert own_failure not in found
     assert video not in found

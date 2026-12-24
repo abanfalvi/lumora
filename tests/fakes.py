@@ -16,4 +16,6 @@ def scripted(*messages: AIMessage) -> ScriptedModel:
 
 
 def calls(tool_name: str, args: dict) -> AIMessage:
-    return AIMessage(content="", tool_calls=[{"name": tool_name, "args": args, "id": "call-1"}])
+    return AIMessage(
+        content="", tool_calls=[{"name": tool_name, "args": args, "id": "call-1"}]
+    )

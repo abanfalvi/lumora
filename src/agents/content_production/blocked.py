@@ -1,8 +1,17 @@
 from typing import Any
-from .content_calendar import calendar_path, entries, find_entry, load_calendar, save_calendar
+
+from .content_calendar import (
+    calendar_path,
+    entries,
+    find_entry,
+    load_calendar,
+    save_calendar,
+)
 
 
-def set_block(influencer_name: str, content_id: str, check: str, reason: str | None) -> None:
+def set_block(
+    influencer_name: str, content_id: str, check: str, reason: str | None
+) -> None:
     """Block the entry on behalf of `check`, or lift that check's block with `reason=None`."""
     calendar = load_calendar(influencer_name)
     entry = find_entry(calendar, content_id)

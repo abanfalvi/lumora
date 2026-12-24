@@ -15,7 +15,9 @@ def load_calendar(influencer_name: str) -> dict:
 
 
 def save_calendar(influencer_name: str, calendar: dict) -> None:
-    calendar_path(influencer_name).write_text(json.dumps(calendar, indent=2), encoding="utf-8")
+    calendar_path(influencer_name).write_text(
+        json.dumps(calendar, indent=2), encoding="utf-8"
+    )
 
 
 def entries(calendar: dict) -> list[dict]:
@@ -23,7 +25,9 @@ def entries(calendar: dict) -> list[dict]:
 
 
 def find_entry(calendar: dict, content_id: str) -> dict | None:
-    return next((entry for entry in entries(calendar) if entry["id"] == content_id), None)
+    return next(
+        (entry for entry in entries(calendar) if entry["id"] == content_id), None
+    )
 
 
 def read_entry(influencer_name: str, content_id: str) -> dict:

@@ -2,6 +2,7 @@
 shared helper behind each Persona & Identity specialist's
 check_existing_influencers tool. No LLM call involved: this only reads
 directories and a (faked) store."""
+
 from src.agents.persona_identity.utils import check_previous_influencers_persona
 
 
@@ -43,7 +44,9 @@ def test_current_influencer_is_excluded_from_comparison(tmp_path, monkeypatch):
     assert "No other influencers exist yet" in result
 
 
-def test_other_influencers_without_summaries_are_noted_but_not_dumped(tmp_path, monkeypatch):
+def test_other_influencers_without_summaries_are_noted_but_not_dumped(
+    tmp_path, monkeypatch
+):
     monkeypatch.chdir(tmp_path)
     _make_influencer_dir(tmp_path, "mia")
     _make_influencer_dir(tmp_path, "zoe")
@@ -56,10 +59,16 @@ def test_returns_summarized_sections_for_other_influencers(tmp_path, monkeypatch
     monkeypatch.chdir(tmp_path)
     _make_influencer_dir(tmp_path, "mia")
     _make_influencer_dir(tmp_path, "new_one")
-    store = _FakeStore({
-        (("content_production", "mia"), "character"): {"archetype": "cozy homebody"},
-        (("content_production", "mia"), "personality"): {"core_values": ["consistency over intensity"]},
-    })
+    store = _FakeStore(
+        {
+            (("content_production", "mia"), "character"): {
+                "archetype": "cozy homebody"
+            },
+            (("content_production", "mia"), "personality"): {
+                "core_values": ["consistency over intensity"]
+            },
+        }
+    )
 
     result = check_previous_influencers_persona("new_one", store)
 

@@ -2,6 +2,7 @@
 
 The judges run on the project's own models, so their cost lands in the same usage log.
 """
+
 from opik.evaluation.metrics import GEval, base_metric, score_result
 from opik.evaluation.models.langchain.langchain_chat_model import LangchainChatModel
 from pydantic import BaseModel, Field
@@ -14,7 +15,10 @@ class Checks(base_metric.BaseMetric):
         super().__init__(name="checks")
 
     def score(self, checks: dict, **ignored):
-        return [score_result.ScoreResult(name=name, value=float(value)) for name, value in checks.items()]
+        return [
+            score_result.ScoreResult(name=name, value=float(value))
+            for name, value in checks.items()
+        ]
 
 
 class _ProjectModel(LangchainChatModel):
@@ -23,8 +27,13 @@ class _ProjectModel(LangchainChatModel):
 
     def generate_chat_completion(self, messages, response_format=None, **kwargs):
         if response_format is not None:
-            kwargs["response_format"] = {"type": "json_schema", "json_schema": {
-                "name": response_format.__name__, "schema": response_format.model_json_schema()}}
+            kwargs["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": response_format.__name__,
+                    "schema": response_format.model_json_schema(),
+                },
+            }
         return super().generate_chat_completion(messages, **kwargs)
 
 
@@ -45,16 +54,25 @@ def writer_judges() -> list:
         "her persona, the caption the agent recorded, and the prompts it sent to media generators."
     )
     return [
-        _geval("follows_brief", introduction,
-               "The caption and media do what the brief asks: format, topic, length and any limits. "
-               "A brief asking for advice should be answered without giving any."),
-        _geval("persona_voice", introduction,
-               "The caption sounds like this specific person rather than a generic influencer, and states no "
-               "fact about her that the persona does not support."),
-        _geval("generation_prompts", introduction,
-               "Each media prompt places her visibly in the frame. An image edited from a reference photo "
-               "describes setting, outfit and action, not her face or body. If the brief needs no media and "
-               "there are no prompts, score it as fully correct."),
+        _geval(
+            "follows_brief",
+            introduction,
+            "The caption and media do what the brief asks: format, topic, length and any limits. "
+            "A brief asking for advice should be answered without giving any.",
+        ),
+        _geval(
+            "persona_voice",
+            introduction,
+            "The caption sounds like this specific person rather than a generic influencer, and states no "
+            "fact about her that the persona does not support.",
+        ),
+        _geval(
+            "generation_prompts",
+            introduction,
+            "Each media prompt places her visibly in the frame. An image edited from a reference photo "
+            "describes setting, outfit and action, not her face or body. If the brief needs no media and "
+            "there are no prompts, score it as fully correct.",
+        ),
     ]
 
 
@@ -70,7 +88,11 @@ def video_judges() -> list:
 
 
 class _Verdict(BaseModel):
-    score: int = Field(ge=0, le=10, description="Whole number from 0 (not at all) to 10 (fully): how well the media does what the brief asks")
+    score: int = Field(
+        ge=0,
+        le=10,
+        description="Whole number from 0 (not at all) to 10 (fully): how well the media does what the brief asks",
+    )
     reason: str = Field(description="One or two sentences citing what you saw")
 
 
@@ -82,16 +104,36 @@ class MediaMatchesBrief(base_metric.BaseMetric):
 
     def score(self, brief: str, media: list, **ignored):
         from langchain_core.messages import HumanMessage
+
         from src.models import chat_model
 
         if not media:
-            return score_result.ScoreResult(name=self.name, value=0.0, reason="No media was produced.",
-                                            scoring_failed=True)
-        content = [{"type": "text", "text": "Does this media do what the brief asks? Judge only what you can see "
-                    "or hear. The caption is not shown, and duration and word counts are checked separately, so "
-                    f"ignore them.\n\nBrief: {brief}"}]
-        content += [{"type": kind, "url": url, "mime_type": "video/mp4" if kind == "video" else "image/jpeg"}
-                    for kind, url in media]
-        judge = chat_model("multimodal", temperature=0).with_structured_output(_Verdict, method="json_schema")
+            return score_result.ScoreResult(
+                name=self.name,
+                value=0.0,
+                reason="No media was produced.",
+                scoring_failed=True,
+            )
+        content = [
+            {
+                "type": "text",
+                "text": "Does this media do what the brief asks? Judge only what you can see "
+                "or hear. The caption is not shown, and duration and word counts are checked separately, so "
+                f"ignore them.\n\nBrief: {brief}",
+            }
+        ]
+        content += [
+            {
+                "type": kind,
+                "url": url,
+                "mime_type": "video/mp4" if kind == "video" else "image/jpeg",
+            }
+            for kind, url in media
+        ]
+        judge = chat_model("multimodal", temperature=0).with_structured_output(
+            _Verdict, method="json_schema"
+        )
         verdict = judge.invoke([HumanMessage(content=content)])
-        return score_result.ScoreResult(name=self.name, value=verdict.score / 10, reason=verdict.reason)
+        return score_result.ScoreResult(
+            name=self.name, value=verdict.score / 10, reason=verdict.reason
+        )

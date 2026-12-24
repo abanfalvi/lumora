@@ -1,4 +1,5 @@
 """The provider-agnostic OAuth helpers — PKCE, DCR, exchange, refresh."""
+
 import asyncio
 import base64
 import hashlib
@@ -40,10 +41,17 @@ def test_pkce_challenge_is_s256_of_verifier():
 
 
 def test_authorize_url_carries_the_oauth_params():
-    url = build_authorize_url(CAPABILITY, "client-1", "https://app.example.com/cb", "state-1", "chal-1")
+    url = build_authorize_url(
+        CAPABILITY, "client-1", "https://app.example.com/cb", "state-1", "chal-1"
+    )
     assert url.startswith("https://auth.example.com/auth?")
-    for fragment in ("client_id=client-1", "state=state-1", "code_challenge=chal-1",
-                     "code_challenge_method=S256", "response_type=code"):
+    for fragment in (
+        "client_id=client-1",
+        "state=state-1",
+        "code_challenge=chal-1",
+        "code_challenge_method=S256",
+        "response_type=code",
+    ):
         assert fragment in url
     assert "scope=offline_access+posts%3Awrite" in url
 
@@ -51,7 +59,9 @@ def test_authorize_url_carries_the_oauth_params():
 def test_credentials_from_token_records_expiry():
     before = int(time.time())
     credentials = credentials_from_token(
-        {"access_token": "tok", "refresh_token": "ref", "expires_in": 3600}, "client-1", CAPABILITY
+        {"access_token": "tok", "refresh_token": "ref", "expires_in": 3600},
+        "client-1",
+        CAPABILITY,
     )
     assert credentials["access_token"] == "tok"
     assert credentials["refresh_token"] == "ref"
@@ -107,7 +117,11 @@ class _FakeAsyncClient:
 def test_refresh_exchanges_the_refresh_token(monkeypatch):
     monkeypatch.setattr("src.connectors.oauth.httpx.AsyncClient", _FakeAsyncClient)
     _FakeAsyncClient.posts = []
-    _FakeAsyncClient.payload = {"access_token": "new-tok", "refresh_token": "new-ref", "expires_in": 3600}
+    _FakeAsyncClient.payload = {
+        "access_token": "new-tok",
+        "refresh_token": "new-ref",
+        "expires_in": 3600,
+    }
     credentials = {
         "access_token": "old-tok",
         "refresh_token": "old-ref",

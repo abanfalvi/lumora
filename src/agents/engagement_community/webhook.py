@@ -10,7 +10,6 @@ import hmac
 import json
 import logging
 import os
-from typing import Optional
 
 from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -25,10 +24,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhooks/meta", tags=["webhooks"])
 
 
-def _verify_signature(raw_body: bytes, signature_header: Optional[str]) -> bool:
+def _verify_signature(raw_body: bytes, signature_header: str | None) -> bool:
     "Verify the request actually came from Meta, using the app secret to check X-Hub-Signature-256."
     app_secret = os.getenv("META_APP_SECRET")
-    if not app_secret or not signature_header or not signature_header.startswith("sha256="):
+    if (
+        not app_secret
+        or not signature_header
+        or not signature_header.startswith("sha256=")
+    ):
         return False
     expected = hmac.new(app_secret.encode(), raw_body, hashlib.sha256).hexdigest()
     provided = signature_header.removeprefix("sha256=")

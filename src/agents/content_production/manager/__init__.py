@@ -1,5 +1,5 @@
 from .agent import build_content_manager_agent, get_content_manager_agent
-from .state import ManagerState, HandOffContract
+from .state import HandOffContract, ManagerState
 from .tools import ManagerTools
 
 __all__ = [

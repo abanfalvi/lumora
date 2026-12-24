@@ -3,10 +3,11 @@
 Models that play the same part form a group, and the web app can change a group's model while
 the agents are running. Call sites name a group, never a model. Fallbacks stay fixed.
 """
+
 import json
 import os
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, get_args
 
@@ -127,7 +128,9 @@ def _write(name: str, data: dict) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     temporary = DATA_DIR / f"{name}.tmp"
     temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(temporary, DATA_DIR / name)  # a model call reading meanwhile never sees half a file
+    os.replace(
+        temporary, DATA_DIR / name
+    )  # a model call reading meanwhile never sees half a file
 
 
 def model_for(group: Group) -> str:
@@ -155,7 +158,10 @@ def refresh_catalog() -> None:
     models = model_catalog.fetch()
     if not models:
         raise ValueError("OpenRouter returned no models")
-    _write("openrouter_models.json", {"fetched_at": datetime.now(timezone.utc).isoformat(), "models": models})
+    _write(
+        "openrouter_models.json",
+        {"fetched_at": datetime.now(UTC).isoformat(), "models": models},
+    )
 
 
 class GroupChatModel(ChatOpenRouter):
@@ -178,4 +184,6 @@ def chat_model(group: Group, **settings) -> GroupChatModel:
 
 
 def fallback_models(group: Group, **settings) -> list[ChatOpenRouter]:
-    return [ChatOpenRouter(model=model, **settings) for model in GROUPS[group].fallbacks]
+    return [
+        ChatOpenRouter(model=model, **settings) for model in GROUPS[group].fallbacks
+    ]

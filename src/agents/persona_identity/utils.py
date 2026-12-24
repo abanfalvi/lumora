@@ -1,24 +1,26 @@
-import frontmatter, os, json
-from typing import Any
-from json import JSONDecodeError
+import json
 import sqlite3
-from langgraph.checkpoint.sqlite import SqliteSaver
-from langgraph.runtime import Runtime
+from json import JSONDecodeError
+from typing import Any
 
 from langchain.agents.middleware import after_agent
 from langchain.agents.middleware.types import ToolCallRequest
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.runtime import Runtime
 
+from ...paths import influencer_path, influencers_dir
 from ..persona_summaries import stored_summary
 from ..send_backs import SendBackState, send_back
-from ...paths import influencer_path, influencers_dir
 
 conn = sqlite3.connect("./checkpoints/persona_identity.db", check_same_thread=False)
 checkpointer = SqliteSaver(conn)
+
 
 def on_tool_error(exc: Exception, request: ToolCallRequest) -> str | None:
     if isinstance(exc, JSONDecodeError):
         return f"`{request.tool_call['name']}` failed; fix the input and retry. Following error returned: {exc}"
     return None
+
 
 @after_agent(can_jump_to=["model"], state_schema=SendBackState)
 def verify_artifact(state: SendBackState, runtime: Runtime) -> None | dict[str, Any]:
@@ -28,19 +30,25 @@ def verify_artifact(state: SendBackState, runtime: Runtime) -> None | dict[str, 
     path = influencer_path(influencer_name, f"{artifact}.md")
     if path.exists() and path.read_text(encoding="utf-8").strip():
         return None
-    retry = send_back(state, "artifact", (
-        f"No artifact has been created for the {artifact} of this influencer {influencer_name}. "
-        "Make sure to create it before returning."
-    ))
+    retry = send_back(
+        state,
+        "artifact",
+        (
+            f"No artifact has been created for the {artifact} of this influencer {influencer_name}. "
+            "Make sure to create it before returning."
+        ),
+    )
     if retry is None:  # carrying on would only fail later, on reading the missing file
-        raise RuntimeError(f"{artifact}.md was still not written for {influencer_name} after repeated attempts.")
+        raise RuntimeError(
+            f"{artifact}.md was still not written for {influencer_name} after repeated attempts."
+        )
     return retry
 
-class FileEditingTools:
 
+class FileEditingTools:
     @staticmethod
     def read_file(filepath: str) -> str:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             data = f.read()
 
         return data
@@ -53,8 +61,10 @@ class FileEditingTools:
         return f"{content} has been appended to the file"
 
     @staticmethod
-    def edit_filecontent(text_to_replace: str, new_text_to_add: str, filepath: str) -> str:
-        with open(filepath, "r", encoding="utf-8") as f:
+    def edit_filecontent(
+        text_to_replace: str, new_text_to_add: str, filepath: str
+    ) -> str:
+        with open(filepath, encoding="utf-8") as f:
             data = f.read()
 
         count = data.count(text_to_replace)
@@ -69,6 +79,7 @@ class FileEditingTools:
 
         return "The file has been successfully edited with your changes"
 
+
 def check_previous_influencers_persona(current_influencer: str | None, store) -> str:
     """Summarize every other already-designed influencer's persona, pulling the
     distilled character/personality/backstory summaries Content Production
@@ -81,8 +92,7 @@ def check_previous_influencers_persona(current_influencer: str | None, store) ->
         return "No other influencers exist yet — nothing to compare against."
 
     others = sorted(
-        p.name for p in root.iterdir()
-        if p.is_dir() and p.name != current_influencer
+        p.name for p in root.iterdir() if p.is_dir() and p.name != current_influencer
     )
     if not others:
         return "No other influencers exist yet — nothing to compare against."
@@ -102,7 +112,10 @@ def check_previous_influencers_persona(current_influencer: str | None, store) ->
 
     return "\n\n".join(profiles)
 
-def llm_structured_retry_loop(model, prompt: str, retry_limit: int = 3) -> str | dict[str, Any]:
+
+def llm_structured_retry_loop(
+    model, prompt: str, retry_limit: int = 3
+) -> str | dict[str, Any]:
     for attempt in range(retry_limit):
         try:
             result = model.invoke(prompt)

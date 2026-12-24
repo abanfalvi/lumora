@@ -7,7 +7,10 @@ from openrouter.errors import OpenRouterDefaultError
 
 from evals.measures import caption_words, mp4_seconds
 from src.agents.content_production.specialists.sm_writer_agent import guardrails, tools
-from src.agents.content_production.specialists.sm_writer_agent.tools import MediaError, on_media_error
+from src.agents.content_production.specialists.sm_writer_agent.tools import (
+    MediaError,
+    on_media_error,
+)
 
 
 def test_a_talking_video_made_from_a_still_is_checked_as_a_video():
@@ -32,14 +35,18 @@ def test_mp4_seconds_reads_the_movie_header(tmp_path):
 
 def test_provider_errors_go_back_to_the_agent_and_bugs_still_raise():
     request = SimpleNamespace(tool_call={"name": "lipsync_video_wth_audio"})
-    refused = OpenRouterDefaultError("identity verification required", httpx.Response(422))
+    refused = OpenRouterDefaultError(
+        "identity verification required", httpx.Response(422)
+    )
 
     assert "identity verification" in on_media_error(refused, request)
     assert on_media_error(MediaError("job failed"), request)
     assert on_media_error(KeyError("influencer_name"), request) is None
 
 
-def test_lipsync_animates_the_latest_image_even_when_a_video_exists(monkeypatch, tmp_path):
+def test_lipsync_animates_the_latest_image_even_when_a_video_exists(
+    monkeypatch, tmp_path
+):
     sent = {}
 
     def capture(name, model, call, prompt=None):
@@ -62,12 +69,19 @@ def test_lipsync_animates_the_latest_image_even_when_a_video_exists(monkeypatch,
     monkeypatch.setenv("LUMORA_INFLUENCERS_DIR", str(tmp_path))
     monkeypatch.setattr(tools, "OpenRouter", Client)
     monkeypatch.setattr(tools, "tracked_call", capture)
-    runtime = SimpleNamespace(state={
-        "influencer_name": "zoe", "audio_url": "voice.wav",
-        "video_url": "clip.mp4", "img_url": ["old.jpg", "new.jpg"],
-    })
+    runtime = SimpleNamespace(
+        state={
+            "influencer_name": "zoe",
+            "audio_url": "voice.wav",
+            "video_url": "clip.mp4",
+            "img_url": ["old.jpg", "new.jpg"],
+        }
+    )
 
     with pytest.raises(MediaError):
         tools.AgentTools.lipsync_video_wth_audio.func("talk", runtime)
 
-    assert sent["input_references"][1] == {"type": "image_url", "image_url": {"url": "new.jpg"}}
+    assert sent["input_references"][1] == {
+        "type": "image_url",
+        "image_url": {"url": "new.jpg"},
+    }

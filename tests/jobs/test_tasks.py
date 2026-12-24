@@ -3,10 +3,7 @@
 Agent invocation is faked; these tests cover the job/lease/delivery logic.
 """
 
-from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
-
-import pytest
+from datetime import UTC, datetime, timedelta
 
 from src.api import db
 from src.jobs import schedule, store, tasks
@@ -39,7 +36,9 @@ class FakeInvoke:
 
 
 def make_job(kind="video_creator", payload=None, callback_thread=ROOT):
-    return store.create_job(kind, payload or {"goal": "g", "influencer_name": "zoe"}, callback_thread)
+    return store.create_job(
+        kind, payload or {"goal": "g", "influencer_name": "zoe"}, callback_thread
+    )
 
 
 def test_video_creator_job_success(monkeypatch):
@@ -47,7 +46,9 @@ def test_video_creator_job_success(monkeypatch):
         return {"text": "done", "video_url": "the video URL"}
 
     monkeypatch.setattr(tasks, "_run_video_creator", fake_run)
-    monkeypatch.setattr(tasks, "_attach_video", lambda job, outcome: outcome["video_url"])
+    monkeypatch.setattr(
+        tasks, "_attach_video", lambda job, outcome: outcome["video_url"]
+    )
     delivery = FakeSchedule()
     monkeypatch.setattr(tasks, "deliver_result", delivery)
 
@@ -159,7 +160,9 @@ def test_delivery_gives_up_after_max_attempts(monkeypatch):
     job = store.get_job(job_id)
     assert job["delivered"] == 0
     assert "gave up" in job["error"]
-    assert len(redelivery.calls) == 2  # the third attempt gives up instead of rescheduling
+    assert (
+        len(redelivery.calls) == 2
+    )  # the third attempt gives up instead of rescheduling
 
 
 def test_delivery_retries_when_invoke_fails(monkeypatch):
@@ -186,7 +189,7 @@ def test_reconcile_fires_due_routines_and_advances(monkeypatch):
     runner = FakeSchedule()
     monkeypatch.setattr(tasks, "run_routine_turn", runner)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     past = (now - timedelta(minutes=5)).isoformat()
     future = (now + timedelta(hours=1)).isoformat()
     influencer = db.create_influencer("Zoe", "")
@@ -203,7 +206,10 @@ def test_reconcile_fires_due_routines_and_advances(monkeypatch):
     assert job["payload"]["instruction"] == "produce today's post"
     (run,) = db.list_routine_chats(due_id)
     assert job["callback_thread"] == run["thread_id"]
-    assert (job["payload"]["chat_id"], run["title"]) == (run["id"], "produce today's post")
+    assert (job["payload"]["chat_id"], run["title"]) == (
+        run["id"],
+        "produce today's post",
+    )
     assert [audit["chat_id"] for audit in store.list_audits()] == [run["id"]]
     assert runner.calls == [((job_ids[0],), 1)]
 
@@ -215,7 +221,9 @@ def test_reconcile_fires_due_routines_and_advances(monkeypatch):
 
 def new_routine() -> tuple[dict, dict]:
     influencer = db.create_influencer("Zoe", "")
-    routine_id = store.create_routine(influencer["id"], "post", DAILY, "2999-01-01T00:00:00+00:00")
+    routine_id = store.create_routine(
+        influencer["id"], "post", DAILY, "2999-01-01T00:00:00+00:00"
+    )
     return influencer, store.get_routine(routine_id)
 
 
@@ -250,7 +258,9 @@ def test_routine_turn_invokes_orchestrator(monkeypatch):
     monkeypatch.setattr(tasks, "_invoke_orchestrator", invoke)
     monkeypatch.setattr(tasks, "_chat_influencer", lambda thread_id: {"slug": "zoe"})
 
-    routine_id = store.create_routine(1, "produce today's post", DAILY, "2999-01-01T00:00:00+00:00")
+    routine_id = store.create_routine(
+        1, "produce today's post", DAILY, "2999-01-01T00:00:00+00:00"
+    )
     job_id = store.create_job(
         "routine_turn",
         {"routine_id": routine_id, "chat_id": 1, "instruction": "produce today's post"},

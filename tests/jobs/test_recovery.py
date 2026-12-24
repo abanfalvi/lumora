@@ -67,7 +67,9 @@ def test_the_same_delivery_queued_twice_is_sent_once(monkeypatch, scheduled):
             tasks._deliver_result_job(job_id)  # the second copy, while this one runs
 
     monkeypatch.setattr(tasks, "_invoke_orchestrator", invoke)
-    monkeypatch.setattr(tasks.loop, "run", _drive)  # on this thread, so the two can nest
+    monkeypatch.setattr(
+        tasks.loop, "run", _drive
+    )  # on this thread, so the two can nest
 
     tasks._deliver_result_job(job_id)
 
@@ -98,7 +100,9 @@ def test_a_killed_process_leaves_no_worker_lock():
     )
     holder = subprocess.Popen(
         [sys.executable, "-c", code, str(store.DB_PATH)],
-        cwd=Path(__file__).resolve().parents[2], stdout=subprocess.PIPE, text=True,
+        cwd=Path(__file__).resolve().parents[2],
+        stdout=subprocess.PIPE,
+        text=True,
     )
     try:
         assert holder.stdout.readline().strip() == "True"

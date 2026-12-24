@@ -1,29 +1,55 @@
 # Convert successful traces into skills + let the directors add to extend the capabilities of their specialists
-from .models import chat_model, fallback_models
+import os
+from typing import Literal
 
 from pydantic import BaseModel
-from typing import Literal
-import os
 
-skill_converter_model = chat_model("everyday", temperature=.1, max_tokens=8192)
-skill_converter_fallback_models = fallback_models("everyday", temperature=.1, max_tokens=8192)
+from .models import chat_model, fallback_models
+
+skill_converter_model = chat_model("everyday", temperature=0.1, max_tokens=8192)
+skill_converter_fallback_models = fallback_models(
+    "everyday", temperature=0.1, max_tokens=8192
+)
+
 
 class SkillSchema(BaseModel):
-    agent_name: Literal['backstory_agent', 'character_design_agent', 'personality_agent', 'content_strategist_agent', 'sm_writer_agent']
+    agent_name: Literal[
+        "backstory_agent",
+        "character_design_agent",
+        "personality_agent",
+        "content_strategist_agent",
+        "sm_writer_agent",
+    ]
     skill_name: str
     skill_content: str
 
-structured_model = skill_converter_model.with_structured_output(SkillSchema).with_fallbacks([
-    model.with_structured_output(SkillSchema) for model in skill_converter_fallback_models
-])
+
+structured_model = skill_converter_model.with_structured_output(
+    SkillSchema
+).with_fallbacks(
+    [
+        model.with_structured_output(SkillSchema)
+        for model in skill_converter_fallback_models
+    ]
+)
+
 
 class SkillDraft(BaseModel):
     skill_name: str
     skill_content: str
 
-draft_model = skill_converter_model.with_structured_output(SkillDraft).with_fallbacks([
-    model.with_structured_output(SkillDraft) for model in skill_converter_fallback_models
-]).with_config(metadata={"lc_agent_name": "skill_converter"})
+
+draft_model = (
+    skill_converter_model.with_structured_output(SkillDraft)
+    .with_fallbacks(
+        [
+            model.with_structured_output(SkillDraft)
+            for model in skill_converter_fallback_models
+        ]
+    )
+    .with_config(metadata={"lc_agent_name": "skill_converter"})
+)
+
 
 async def draft_skill(agent_name: str, agent_role: str, request: str) -> SkillDraft:
     "Write a skill file for `agent_name` from a person's description of what it should do (used by the web app's skill creator)."
@@ -51,8 +77,17 @@ async def draft_skill(agent_name: str, agent_role: str, request: str) -> SkillDr
     draft.skill_name = draft.skill_name.strip().upper().replace(" ", "_")
     return draft
 
-def convert_to_skill(current_influencer: str | None, department_name: Literal["persona_identity", "content_production", "engagement_community"], store) -> None:    
-    successful_traces = store.search((department_name, current_influencer, "auditing"), filter={"type": "success"})
+
+def convert_to_skill(
+    current_influencer: str | None,
+    department_name: Literal[
+        "persona_identity", "content_production", "engagement_community"
+    ],
+    store,
+) -> None:
+    successful_traces = store.search(
+        (department_name, current_influencer, "auditing"), filter={"type": "success"}
+    )
 
     for trace in successful_traces:
         converter_prompt = f"""
@@ -81,12 +116,22 @@ def convert_to_skill(current_influencer: str | None, department_name: Literal["p
         for _ in range(3):
             try:
                 outcome = structured_model.invoke(converter_prompt)
-                outcome.skill_name = outcome.skill_name.strip().upper().replace(" ", "_")
+                outcome.skill_name = (
+                    outcome.skill_name.strip().upper().replace(" ", "_")
+                )
 
-                os.makedirs(f"src/agents/{department_name}/specialists/{outcome.agent_name}/skills", exist_ok=True)
-                with open(f"src/agents/{department_name}/specialists/{outcome.agent_name}/skills/{outcome.skill_name}.md", "w") as f:
+                os.makedirs(
+                    f"src/agents/{department_name}/specialists/{outcome.agent_name}/skills",
+                    exist_ok=True,
+                )
+                with open(
+                    f"src/agents/{department_name}/specialists/{outcome.agent_name}/skills/{outcome.skill_name}.md",
+                    "w",
+                ) as f:
                     f.write(outcome.skill_content)
-                store.delete((department_name, current_influencer, "auditing"), trace.key)
+                store.delete(
+                    (department_name, current_influencer, "auditing"), trace.key
+                )
                 break
             except Exception as e:
                 print(e)

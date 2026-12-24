@@ -1,73 +1,99 @@
 import json
 import threading
 from datetime import date
-from typing import Tuple
 
-from langgraph.types import Command
+from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import ToolMessage
-from langchain.tools import tool, ToolRuntime
+from langgraph.types import Command
 
-from .state import ManagerState, HandOffContract
+from ....paths import influencer_path
 from ..blocked import blocked_entries
 from ..specialists.content_strategist_agent.agent import content_strategist_agent
 from ..specialists.sm_writer_agent.agent import sm_content_writer_agent
-from ....paths import influencer_path
+from .state import HandOffContract, ManagerState
 
 _calendar_lock = threading.Lock()
 
 
 def _block_note(entry: dict) -> str:
     reasons = entry.get("blocked_by")
-    return f", BLOCKED - do not publish: {' '.join(reasons.values())}" if reasons else ""
+    return (
+        f", BLOCKED - do not publish: {' '.join(reasons.values())}" if reasons else ""
+    )
 
 
 class ManagerTools:
-
     @tool
     @staticmethod
-    def call_content_strategist_agent(prompt: HandOffContract, runtime: ToolRuntime[None, ManagerState]) -> str:
+    def call_content_strategist_agent(
+        prompt: HandOffContract, runtime: ToolRuntime[None, ManagerState]
+    ) -> str:
         "Delegate to the Content Strategist Agent to plan, review, or update the influencer's content calendar (CALENDAR.json). `prompt` must state the concrete planning task (e.g. the window to plan, or the entry to revise), not a generic instruction."
         runtime.stream_writer({"step": "call_content_strategist_agent"})
         thread_id = runtime.config["configurable"]["thread_id"]
-        config = {"configurable": {"thread_id": f"{thread_id}:content_strategist_agent"}}
+        config = {
+            "configurable": {"thread_id": f"{thread_id}:content_strategist_agent"}
+        }
         result = content_strategist_agent.invoke(
-            {"messages": prompt.model_dump_json(), "influencer_name": runtime.state.get("influencer_name")},
+            {
+                "messages": prompt.model_dump_json(),
+                "influencer_name": runtime.state.get("influencer_name"),
+            },
             config=config,
         )
         return result["messages"][-1].content
 
     @tool
     @staticmethod
-    def call_sm_content_writer_agent(prompt: HandOffContract, content_id: str, runtime: ToolRuntime[None, ManagerState]) -> Command:
+    def call_sm_content_writer_agent(
+        prompt: HandOffContract,
+        content_id: str,
+        runtime: ToolRuntime[None, ManagerState],
+    ) -> Command:
         "Delegate to the Social Media Content Writer Agent to produce one piece of content (image/video + caption). `prompt` must name the specific calendar entry or idea to execute, not a generic instruction. Also add the content id in your instruction. The produced asset URL(s) are recorded onto that calendar entry automatically — call `read_content_calendar` afterward to retrieve them (e.g. before publishing via Buffer), rather than expecting them in this tool's result."
         runtime.stream_writer({"step": "call_sm_content_writer_agent"})
         thread_id = runtime.config["configurable"]["thread_id"]
         config = {"configurable": {"thread_id": f"{thread_id}:sm_content_writer_agent"}}
         result = sm_content_writer_agent.invoke(
-            {"messages": prompt.model_dump_json(), "influencer_name": runtime.state.get("influencer_name"), "voice_name": runtime.state.get("voice_name"), "content_id": content_id},
+            {
+                "messages": prompt.model_dump_json(),
+                "influencer_name": runtime.state.get("influencer_name"),
+                "voice_name": runtime.state.get("voice_name"),
+                "content_id": content_id,
+            },
             config=config,
         )
 
         return Command(
             update={
                 "messages": [
-                    ToolMessage(content=result["messages"][-1].content, tool_call_id=runtime.tool_call_id),
+                    ToolMessage(
+                        content=result["messages"][-1].content,
+                        tool_call_id=runtime.tool_call_id,
+                    ),
                 ],
             }
         )
 
     @tool
     @staticmethod
-    def read_content_calendar(runtime: ToolRuntime[None, ManagerState]) -> Tuple[str, str]:
+    def read_content_calendar(
+        runtime: ToolRuntime[None, ManagerState],
+    ) -> tuple[str, str]:
         "Read the influencer's full CALENDAR.json so you can see what's already planned, in progress, or posted before delegating work or answering questions about the schedule."
         influencer_name = runtime.state.get("influencer_name")
         influencer_folder = influencer_path(influencer_name)
-        with open(influencer_folder / "CALENDAR.json", "r", encoding="utf-8") as f:
+        with open(influencer_folder / "CALENDAR.json", encoding="utf-8") as f:
             content_calendar = json.load(f)
         content_calendar = "\n\n".join(
-            f"{d}:\n" + "\n".join(
-                f"  - {entry['id']} [{entry['status']}{_block_note(entry)}] {entry['theme']} ({entry['content_type']}, {', '.join(entry['platforms'])}), \nCaption: {entry["caption"]}"
-                + (f"\n    asset_links: {', '.join(entry['asset_links'])}" if entry.get("asset_links") else "")
+            f"{d}:\n"
+            + "\n".join(
+                f"  - {entry['id']} [{entry['status']}{_block_note(entry)}] {entry['theme']} ({entry['content_type']}, {', '.join(entry['platforms'])}), \nCaption: {entry['caption']}"
+                + (
+                    f"\n    asset_links: {', '.join(entry['asset_links'])}"
+                    if entry.get("asset_links")
+                    else ""
+                )
                 for entry in entries
             )
             for d, entries in content_calendar.items()
@@ -77,18 +103,27 @@ class ManagerTools:
 
     @tool
     @staticmethod
-    def mark_posted(content_id: str, date: str, runtime: ToolRuntime[None, ManagerState]):
+    def mark_posted(
+        content_id: str, date: str, runtime: ToolRuntime[None, ManagerState]
+    ):
         "Mark the calendar entry with the given id, under the given date, as POSTED"
         influencer_name = runtime.state.get("influencer_name")
         calendar_path = influencer_path(influencer_name, "CALENDAR.json")
 
         if any(entry["id"] == content_id for entry in blocked_entries(influencer_name)):
-            return Command(update={"messages": [ToolMessage(
-                content=f"{content_id} is BLOCKED, so it was not marked POSTED.", tool_call_id=runtime.tool_call_id
-            )]})
+            return Command(
+                update={
+                    "messages": [
+                        ToolMessage(
+                            content=f"{content_id} is BLOCKED, so it was not marked POSTED.",
+                            tool_call_id=runtime.tool_call_id,
+                        )
+                    ]
+                }
+            )
 
         with _calendar_lock:
-            with open(calendar_path, "r", encoding="utf-8") as f:
+            with open(calendar_path, encoding="utf-8") as f:
                 content_calendar = json.load(f)
 
             for date_time, content in content_calendar.items():
@@ -101,8 +136,13 @@ class ManagerTools:
             with open(calendar_path, "w", encoding="utf-8") as f:
                 json.dump(content_calendar, f, indent=2)
 
-        return Command(update={
-            "messages": [
-                ToolMessage(content=f"{content_id} has been set to POSTED", tool_call_id=runtime.tool_call_id)
-            ],
-        })
+        return Command(
+            update={
+                "messages": [
+                    ToolMessage(
+                        content=f"{content_id} has been set to POSTED",
+                        tool_call_id=runtime.tool_call_id,
+                    )
+                ],
+            }
+        )

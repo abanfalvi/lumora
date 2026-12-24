@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import time
+from datetime import UTC
 from pathlib import Path
 
 DB_PATH = Path(os.environ.get("LUMORA_JOBS_DB", "checkpoints/jobs.db"))
@@ -14,9 +15,9 @@ _initialized = False
 
 
 def _now() -> str:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def connect() -> sqlite3.Connection:
@@ -34,7 +35,10 @@ def init_db() -> None:
         return
     with connect() as conn:
         # Routines used to repeat every N minutes; those rows have no calendar schedule, so set them aside.
-        if any(column["name"] == "interval_minutes" for column in conn.execute("PRAGMA table_info(routines)")):
+        if any(
+            column["name"] == "interval_minutes"
+            for column in conn.execute("PRAGMA table_info(routines)")
+        ):
             conn.execute("ALTER TABLE routines RENAME TO routines_interval")
         conn.executescript(
             """
@@ -104,6 +108,7 @@ def _ensure_init() -> None:
 
 # ---------- jobs ----------
 
+
 def create_job(kind: str, payload: dict, callback_thread: str) -> int:
     _ensure_init()
     with connect() as conn:
@@ -132,10 +137,13 @@ def list_jobs(limit: int = 50, status: str | None = None) -> list[dict]:
     with connect() as conn:
         if status:
             rows = conn.execute(
-                "SELECT * FROM jobs WHERE status = ? ORDER BY id DESC LIMIT ?", (status, limit)
+                "SELECT * FROM jobs WHERE status = ? ORDER BY id DESC LIMIT ?",
+                (status, limit),
             ).fetchall()
         else:
-            rows = conn.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            rows = conn.execute(
+                "SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
         return [_job_dict(row) for row in rows]
 
 
@@ -147,7 +155,9 @@ def set_job_running(job_id: int) -> None:
         )
 
 
-def finish_job(job_id: int, status: str, result: str | None = None, error: str | None = None) -> None:
+def finish_job(
+    job_id: int, status: str, result: str | None = None, error: str | None = None
+) -> None:
     with connect() as conn:
         conn.execute(
             "UPDATE jobs SET status = ?, result = ?, error = ?, finished_at = ? WHERE id = ?",
@@ -168,7 +178,10 @@ def mark_delivered(job_id: int) -> None:
 def requeue_job(job_id: int) -> None:
     """Put a failed job back to 'queued' for its scheduled retry."""
     with connect() as conn:
-        conn.execute("UPDATE jobs SET status = 'queued' WHERE id = ? AND status = 'failed'", (job_id,))
+        conn.execute(
+            "UPDATE jobs SET status = 'queued' WHERE id = ? AND status = 'failed'",
+            (job_id,),
+        )
 
 
 def fail_running_jobs(error: str) -> list[int]:
@@ -200,11 +213,14 @@ def undelivered_jobs(interrupted_error: str, max_attempts: int) -> list[int]:
 
 # ---------- the worker ----------
 
+
 def acquire_worker_lock() -> sqlite3.Connection | None:
     """A lock only one worker can hold, or None if another one has it. Keep the
     returned connection open; the lock goes with it, or with the process."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH.with_name("worker.lock"), timeout=0, isolation_level=None)
+    conn = sqlite3.connect(
+        DB_PATH.with_name("worker.lock"), timeout=0, isolation_level=None
+    )
     try:
         conn.execute("BEGIN EXCLUSIVE")
     except sqlite3.OperationalError:
@@ -214,6 +230,7 @@ def acquire_worker_lock() -> sqlite3.Connection | None:
 
 
 # ---------- leases ----------
+
 
 def try_acquire_lease(thread_id: str, holder: str) -> bool:
     """Take the thread's lease, unless a live holder has it. Returns True on success.
@@ -236,7 +253,9 @@ def try_acquire_lease(thread_id: str, holder: str) -> bool:
 
 def release_lease(thread_id: str, holder: str) -> None:
     with connect() as conn:
-        conn.execute("DELETE FROM leases WHERE thread_id = ? AND holder = ?", (thread_id, holder))
+        conn.execute(
+            "DELETE FROM leases WHERE thread_id = ? AND holder = ?", (thread_id, holder)
+        )
 
 
 def release_leases(holder_prefix: str) -> None:
@@ -249,7 +268,9 @@ def release_leases(holder_prefix: str) -> None:
 def lease_holder(thread_id: str) -> str | None:
     _ensure_init()
     with connect() as conn:
-        row = conn.execute("SELECT holder FROM leases WHERE thread_id = ?", (thread_id,)).fetchone()
+        row = conn.execute(
+            "SELECT holder FROM leases WHERE thread_id = ?", (thread_id,)
+        ).fetchone()
         return row["holder"] if row else None
 
 
@@ -258,21 +279,33 @@ def live_leases() -> dict[str, str]:
     _ensure_init()
     with connect() as conn:
         rows = conn.execute(
-            "SELECT thread_id, holder FROM leases WHERE acquired_at > ?", (time.time() - LEASE_TTL_SECONDS,)
+            "SELECT thread_id, holder FROM leases WHERE acquired_at > ?",
+            (time.time() - LEASE_TTL_SECONDS,),
         ).fetchall()
         return {row["thread_id"]: row["holder"] for row in rows}
 
 
 # ---------- routines ----------
 
-def create_routine(influencer_id: int, instruction: str, schedule: dict, next_run_at: str) -> int:
+
+def create_routine(
+    influencer_id: int, instruction: str, schedule: dict, next_run_at: str
+) -> int:
     _ensure_init()
     with connect() as conn:
         cur = conn.execute(
             "INSERT INTO routines (influencer_id, instruction, frequency, time, day, timezone,"
             " next_run_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (influencer_id, instruction, schedule["frequency"], schedule["time"], schedule["day"],
-             schedule["timezone"], next_run_at, _now()),
+            (
+                influencer_id,
+                instruction,
+                schedule["frequency"],
+                schedule["time"],
+                schedule["day"],
+                schedule["timezone"],
+                next_run_at,
+                _now(),
+            ),
         )
         return cur.lastrowid
 
@@ -284,30 +317,46 @@ def _routine_dict(row: sqlite3.Row) -> dict:
 def get_routine(routine_id: int) -> dict | None:
     _ensure_init()
     with connect() as conn:
-        row = conn.execute("SELECT * FROM routines WHERE id = ?", (routine_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM routines WHERE id = ?", (routine_id,)
+        ).fetchone()
         return _routine_dict(row) if row else None
 
 
 def list_routines() -> list[dict]:
     _ensure_init()
     with connect() as conn:
-        return [_routine_dict(row) for row in conn.execute("SELECT * FROM routines ORDER BY next_run_at, id")]
+        return [
+            _routine_dict(row)
+            for row in conn.execute("SELECT * FROM routines ORDER BY next_run_at, id")
+        ]
 
 
-def update_routine(routine_id: int, instruction: str, schedule: dict, active: bool, next_run_at: str) -> None:
+def update_routine(
+    routine_id: int, instruction: str, schedule: dict, active: bool, next_run_at: str
+) -> None:
     with connect() as conn:
         conn.execute(
             "UPDATE routines SET instruction = ?, frequency = ?, time = ?, day = ?, timezone = ?, active = ?,"
             " next_run_at = ? WHERE id = ?",
-            (instruction, schedule["frequency"], schedule["time"], schedule["day"], schedule["timezone"],
-             int(active), next_run_at, routine_id),
+            (
+                instruction,
+                schedule["frequency"],
+                schedule["time"],
+                schedule["day"],
+                schedule["timezone"],
+                int(active),
+                next_run_at,
+                routine_id,
+            ),
         )
 
 
 def set_routine_active(routine_id: int, active: bool, next_run_at: str) -> None:
     with connect() as conn:
         conn.execute(
-            "UPDATE routines SET active = ?, next_run_at = ? WHERE id = ?", (int(active), next_run_at, routine_id)
+            "UPDATE routines SET active = ?, next_run_at = ? WHERE id = ?",
+            (int(active), next_run_at, routine_id),
         )
 
 
@@ -329,17 +378,22 @@ def due_routines(now: str) -> list[dict]:
     _ensure_init()
     with connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM routines WHERE active = 1 AND next_run_at <= ? ORDER BY id", (now,)
+            "SELECT * FROM routines WHERE active = 1 AND next_run_at <= ? ORDER BY id",
+            (now,),
         ).fetchall()
         return [_routine_dict(row) for row in rows]
 
 
 def advance_routine(routine_id: int, next_run_at: str) -> None:
     with connect() as conn:
-        conn.execute("UPDATE routines SET next_run_at = ? WHERE id = ?", (next_run_at, routine_id))
+        conn.execute(
+            "UPDATE routines SET next_run_at = ? WHERE id = ?",
+            (next_run_at, routine_id),
+        )
 
 
 # ---------- audits ----------
+
 
 def register_audit(thread_id: str, chat_id: int) -> None:
     """Schedule the chat for auditing. Does nothing if it already is."""
@@ -354,12 +408,18 @@ def register_audit(thread_id: str, chat_id: int) -> None:
 def list_audits() -> list[dict]:
     _ensure_init()
     with connect() as conn:
-        return [dict(row) for row in conn.execute("SELECT * FROM audits ORDER BY created_at")]
+        return [
+            dict(row)
+            for row in conn.execute("SELECT * FROM audits ORDER BY created_at")
+        ]
 
 
 def set_audit_run(thread_id: str, started_at: str) -> None:
     with connect() as conn:
-        conn.execute("UPDATE audits SET last_run_at = ? WHERE thread_id = ?", (started_at, thread_id))
+        conn.execute(
+            "UPDATE audits SET last_run_at = ? WHERE thread_id = ?",
+            (started_at, thread_id),
+        )
 
 
 def audit_failed_since(thread_id: str, since: str) -> bool:
@@ -377,7 +437,8 @@ def audited_step(agent_thread_id: str) -> int:
     _ensure_init()
     with connect() as conn:
         row = conn.execute(
-            "SELECT audited_step FROM audit_progress WHERE agent_thread_id = ?", (agent_thread_id,)
+            "SELECT audited_step FROM audit_progress WHERE agent_thread_id = ?",
+            (agent_thread_id,),
         ).fetchone()
         return row["audited_step"] if row else -1
 
@@ -404,13 +465,15 @@ def delete_chat_audit(chat_id: int) -> None:
 
 # ---------- webhook events ----------
 
-WEBHOOK_EVENT_TTL_DAYS = 7  # providers redeliver within hours; a week is far beyond that
+WEBHOOK_EVENT_TTL_DAYS = (
+    7  # providers redeliver within hours; a week is far beyond that
+)
 
 
 def _days_ago(days: int) -> str:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    return (datetime.now(UTC) - timedelta(days=days)).isoformat()
 
 
 def claim_event(event_key: str, platform: str, influencer: str) -> bool:
@@ -419,7 +482,8 @@ def claim_event(event_key: str, platform: str, influencer: str) -> bool:
     _ensure_init()
     with connect() as conn:
         conn.execute(
-            "DELETE FROM webhook_events WHERE received_at < ?", (_days_ago(WEBHOOK_EVENT_TTL_DAYS),)
+            "DELETE FROM webhook_events WHERE received_at < ?",
+            (_days_ago(WEBHOOK_EVENT_TTL_DAYS),),
         )
         cur = conn.execute(
             "INSERT OR IGNORE INTO webhook_events (event_key, platform, influencer, received_at)"

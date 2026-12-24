@@ -1,5 +1,6 @@
 import asyncio
 from pathlib import Path
+
 import aiosqlite
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
@@ -39,14 +40,14 @@ async def close_checkpointer() -> None:
     closing it is a no-op if that never happened this session."""
     await conn.close()
 
-class FileEditingTools:
 
+class FileEditingTools:
     @staticmethod
     def read_file(filepath: str) -> str:
         if not Path(filepath).exists():
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write("")
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             data = f.read()
 
         return data
@@ -59,8 +60,10 @@ class FileEditingTools:
         return f"{content} has been appended to the file"
 
     @staticmethod
-    def edit_filecontent(text_to_replace: str, new_text_to_add: str, filepath: str) -> str:
-        with open(filepath, "r", encoding="utf-8") as f:
+    def edit_filecontent(
+        text_to_replace: str, new_text_to_add: str, filepath: str
+    ) -> str:
+        with open(filepath, encoding="utf-8") as f:
             data = f.read()
 
         count = data.count(text_to_replace)

@@ -1,5 +1,7 @@
+from typing import NotRequired
+
 from ....send_backs import SendBackState
-from typing_extensions import NotRequired
+
 
 class PersonalityState(SendBackState):
     influencer_name: str

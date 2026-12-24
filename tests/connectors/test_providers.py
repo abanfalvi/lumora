@@ -1,4 +1,5 @@
 """The connector protocol and the Buffer provider — no network, no LLM."""
+
 import asyncio
 import json
 
@@ -129,35 +130,51 @@ def test_oauth_access_token_wins_over_api_key(monkeypatch):
 def test_tool_classification_sets():
     provider = BufferProvider()
     assert "get_account" in provider.read_only_tool_names()
-    assert not provider.read_only_tool_names() & {"create_post", "edit_post", "delete_post"}
+    assert not provider.read_only_tool_names() & {
+        "create_post",
+        "edit_post",
+        "delete_post",
+    }
     assert provider.sensitive_tool_outputs() == {"get_account"}
 
 
 def _blocks(*values):
     """A tool result in the shape the MCP adapter returns it."""
-    return [{"type": "text", "id": f"lc_{i}", "text": json.dumps(v)} for i, v in enumerate(values)]
+    return [
+        {"type": "text", "id": f"lc_{i}", "text": json.dumps(v)}
+        for i, v in enumerate(values)
+    ]
 
 
 @tool
 def get_account() -> list:
     "The signed-in account."
-    return _blocks({"account": {"id": "acc", "organizations": [{"id": "org-1"}, {"id": "org-2"}]}})
+    return _blocks(
+        {"account": {"id": "acc", "organizations": [{"id": "org-1"}, {"id": "org-2"}]}}
+    )
 
 
-@pytest.mark.parametrize("wrap", [
-    lambda channel: _blocks([channel]),
-    lambda channel: _blocks({"channels": [channel]}),
-    lambda channel: _blocks({"data": {"channels": [channel]}}),
-    lambda channel: _blocks(channel),
-])
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda channel: _blocks([channel]),
+        lambda channel: _blocks({"channels": [channel]}),
+        lambda channel: _blocks({"data": {"channels": [channel]}}),
+        lambda channel: _blocks(channel),
+    ],
+)
 def test_list_channels_reads_every_organization(monkeypatch, wrap):
     @tool
     def list_channels(organizationId: str) -> list:
         "The organization's channels."
-        return wrap({"id": f"{organizationId}-ch", "name": "zoe", "service": "instagram"})
+        return wrap(
+            {"id": f"{organizationId}-ch", "name": "zoe", "service": "instagram"}
+        )
 
     monkeypatch.setattr(
-        BufferProvider, "get_tools", lambda self, credentials: _async_tools([get_account, list_channels])
+        BufferProvider,
+        "get_tools",
+        lambda self, credentials: _async_tools([get_account, list_channels]),
     )
     assert run(BufferProvider().list_channels({"api_key": "k"})) == [
         Channel(id="org-1-ch", name="zoe", service="instagram"),
@@ -172,18 +189,23 @@ def test_list_channels_reads_replies_that_come_in_two_parts(monkeypatch):
     @tool
     def get_account() -> list:
         "The signed-in account."
-        return _blocks({"accountId": "acc", "organizations": [{"organizationId": "org-1"}]}, note)
+        return _blocks(
+            {"accountId": "acc", "organizations": [{"organizationId": "org-1"}]}, note
+        )
 
     @tool
     def list_channels(organizationId: str) -> list:
         "The organization's channels."
         channels = [
-            {"id": f"{organizationId}-{n}", "name": n, "service": "instagram"} for n in ("zoe", "max")
+            {"id": f"{organizationId}-{n}", "name": n, "service": "instagram"}
+            for n in ("zoe", "max")
         ]
         return _blocks(channels, note)
 
     monkeypatch.setattr(
-        BufferProvider, "get_tools", lambda self, credentials: _async_tools([get_account, list_channels])
+        BufferProvider,
+        "get_tools",
+        lambda self, credentials: _async_tools([get_account, list_channels]),
     )
     assert run(BufferProvider().list_channels({"api_key": "k"})) == [
         Channel(id="org-1-zoe", name="zoe", service="instagram"),
@@ -197,14 +219,20 @@ def test_list_channels_never_invents_a_channel(monkeypatch):
         "Answers in prose instead of JSON."
         return [{"type": "text", "id": "lc_1", "text": "You have no channels."}]
 
-    monkeypatch.setattr(BufferProvider, "get_tools", lambda self, credentials: _async_tools([list_channels]))
+    monkeypatch.setattr(
+        BufferProvider,
+        "get_tools",
+        lambda self, credentials: _async_tools([list_channels]),
+    )
     with pytest.raises(RuntimeError, match="listed no channels"):
         run(BufferProvider().list_channels({"api_key": "k"}))
 
 
 def test_list_channels_without_a_listing_tool_raises(monkeypatch):
     monkeypatch.setattr(
-        BufferProvider, "get_tools", lambda self, credentials: _async_tools([_FakeTool("create_post")])
+        BufferProvider,
+        "get_tools",
+        lambda self, credentials: _async_tools([_FakeTool("create_post")]),
     )
     with pytest.raises(NotImplementedError):
         run(BufferProvider().list_channels({"api_key": "k"}))
@@ -242,11 +270,19 @@ def test_tools_sign_each_request_with_the_current_token(monkeypatch):
     auth = captured["auth"]
 
     async def sign():
-        request = httpx.Request("POST", "https://mcp.buffer.com/mcp", headers={"Authorization": "Bearer first"})
-        return (await auth.async_auth_flow(request).__anext__()).headers["Authorization"]
+        request = httpx.Request(
+            "POST",
+            "https://mcp.buffer.com/mcp",
+            headers={"Authorization": "Bearer first"},
+        )
+        return (await auth.async_auth_flow(request).__anext__()).headers[
+            "Authorization"
+        ]
 
     assert run(sign()) == "Bearer first"
-    current["access_token"] = "second"  # the token was refreshed after the tools were built
+    current["access_token"] = (
+        "second"  # the token was refreshed after the tools were built
+    )
     assert run(sign()) == "Bearer second"
 
 

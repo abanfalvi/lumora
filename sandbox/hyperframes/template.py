@@ -10,6 +10,7 @@ Build it once with build.py, then create ready-to-render sandboxes:
 The sandbox ships with Node 22, FFmpeg, Chromium, fonts and the HyperFrames
 CLI preinstalled, so no cold-start downloads are needed at render time.
 """
+
 from e2b import Template
 
 template = (

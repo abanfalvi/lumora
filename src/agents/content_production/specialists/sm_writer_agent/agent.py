@@ -1,22 +1,33 @@
 # Social Media Content Writer Agent
 # Aim: Design the media and text contents to post
 
-from dotenv import load_dotenv
 from pathlib import Path
 
+from dotenv import load_dotenv
 from langchain.agents import create_agent
-from langchain.agents.middleware import TodoListMiddleware, ToolCallLimitMiddleware, ModelFallbackMiddleware, ToolErrorMiddleware
+from langchain.agents.middleware import (
+    ModelFallbackMiddleware,
+    TodoListMiddleware,
+    ToolCallLimitMiddleware,
+    ToolErrorMiddleware,
+)
 
+from .....memory_store import shared_memory_store
 from .....models import chat_model, fallback_models
 from .....tracing import prompt_link, track, versioned_prompt
-from ....turn_guard import TurnGuard
 from ....send_backs import reset_send_backs
-from .tools import AgentTools, on_media_error
-from .state import ContentCreatorState
-from .heard_audio import drop_heard_audio
+from ....turn_guard import TurnGuard
 from ...utils import checkpointer
-from .guardrails import consistency_check_guardrail, safe_output_guardrail, check_caption_consistency, open_review, close_review
-from .....memory_store import shared_memory_store
+from .guardrails import (
+    check_caption_consistency,
+    close_review,
+    consistency_check_guardrail,
+    open_review,
+    safe_output_guardrail,
+)
+from .heard_audio import drop_heard_audio
+from .state import ContentCreatorState
+from .tools import AgentTools, on_media_error
 
 load_dotenv()
 
@@ -25,12 +36,14 @@ sm_content_writer_model = chat_model(
     temperature=0.4,
     max_tokens=4096,
     timeout=120000,
-    frequency_penalty=0.3
+    frequency_penalty=0.3,
 )
 
 model_fallback = ModelFallbackMiddleware(*fallback_models("multimodal"))
 
-SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("sm_content_writer/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt(
+    "sm_content_writer/system", Path(__file__).parent / "SYSTEM_PROMPT.md"
+)
 
 all_tools = [
     AgentTools.load_available_skills,
@@ -67,14 +80,20 @@ sm_content_writer_agent = create_agent(
         TodoListMiddleware(),
         ToolErrorMiddleware(
             on_error=on_media_error,
-            tools=["generate_image", "edit_image", "generate_video", "generate_audio", "lipsync_video_wth_audio"],
+            tools=[
+                "generate_image",
+                "edit_image",
+                "generate_video",
+                "generate_audio",
+                "lipsync_video_wth_audio",
+            ],
         ),
         model_fallback,
     ],
     name="sm_content_writer_agent",
     state_schema=ContentCreatorState,
     checkpointer=checkpointer,
-    store=shared_memory_store
+    store=shared_memory_store,
 )
 
 sm_content_writer_agent = track(sm_content_writer_agent)

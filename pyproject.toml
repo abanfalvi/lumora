@@ -25,6 +25,7 @@ dependencies = [
     "pydantic==2.12.5",
     "python-dotenv==1.2.3",
     "python-frontmatter==1.3.0",
+    "ruff>=0.17.8",
     "typing-extensions==4.16.0",
     "tzdata>=2025.2",
     "uvicorn[standard]==0.52.4",
@@ -55,3 +56,13 @@ namespaces = true
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "--import-mode=importlib"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # import sorting
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+]

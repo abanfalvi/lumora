@@ -1,12 +1,10 @@
 import os
 from pathlib import Path
-from typing import List
 
 import frontmatter
 
 
 class SkillLoadingTools:
-
     def load_skill(skill_name: str, skill_path: str) -> str:
         "Load the content of the specific skill"
         try:
@@ -15,7 +13,7 @@ class SkillLoadingTools:
             return f"{skill_name} cannot be retrieved!"
         return post.content
 
-    def load_skill_names(skill_path: str) -> List[dict] | str:
+    def load_skill_names(skill_path: str) -> list[dict] | str:
         "Load the name and descriptions of the available skills"
         os.makedirs(skill_path, exist_ok=True)
         all_skills = list(Path(skill_path).glob("*.md"))

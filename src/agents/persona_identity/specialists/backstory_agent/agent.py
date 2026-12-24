@@ -1,36 +1,37 @@
-# Backstory Agent
-# Aim: Design the interests, relationships and life narratives for the influencer
+import os
+from pathlib import Path
 
 from dotenv import load_dotenv
-from pathlib import Path
-import os
-
 from langchain.agents import create_agent
-from langchain.agents.middleware import dynamic_prompt, ToolErrorMiddleware, ModelFallbackMiddleware
+from langchain.agents.middleware import (
+    ModelFallbackMiddleware,
+    ToolErrorMiddleware,
+    dynamic_prompt,
+)
 from langchain.agents.middleware.types import ModelRequest
 
-from .....models import chat_model, fallback_models
-from .....tracing import prompt_link, track, versioned_prompt
-from ....turn_guard import TurnGuard
-from ....send_backs import reset_send_backs
-from .tools import AgentTools
-from .state import BackstoryState
-from ...utils import checkpointer, on_tool_error, verify_artifact
 from .....memory_store import shared_memory_store
+from .....models import chat_model, fallback_models
 from .....paths import influencer_path
+from .....tracing import prompt_link, track, versioned_prompt
+from ....send_backs import reset_send_backs
+from ....turn_guard import TurnGuard
+from ...utils import checkpointer, on_tool_error, verify_artifact
+from .state import BackstoryState
+from .tools import AgentTools
 
 load_dotenv()
 
 backstory_model = chat_model(
-    "everyday",
-    temperature=0.4,
-    max_tokens=4096,
-    frequency_penalty=0.3
+    "everyday", temperature=0.4, max_tokens=4096, frequency_penalty=0.3
 )
 
 model_fallback = ModelFallbackMiddleware(*fallback_models("everyday"))
 
-SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt("backstory_agent/system", Path(__file__).parent / "SYSTEM_PROMPT.md")
+SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION = versioned_prompt(
+    "backstory_agent/system", Path(__file__).parent / "SYSTEM_PROMPT.md"
+)
+
 
 @dynamic_prompt
 def inject_character_design(request: ModelRequest) -> str:
@@ -42,9 +43,10 @@ def inject_character_design(request: ModelRequest) -> str:
     path = influencer_path(influencer_name, "CHARACTER.md")
     if not os.path.exists(path):
         return prompt
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         character = f.read()
     return f"{prompt}\n\n---\n\nThe following character has already been designed. Keep personality and voice choices consistent with it:\n\n{character}"
+
 
 all_tools = [
     AgentTools.append_content,
@@ -62,7 +64,10 @@ backstory_agent = create_agent(
         prompt_link(SYSTEM_PROMPT_VERSION),
         reset_send_backs,
         inject_character_design,
-        ToolErrorMiddleware(on_error=on_tool_error, tools=["append_content", "edit_influencer_backstory"]),
+        ToolErrorMiddleware(
+            on_error=on_tool_error,
+            tools=["append_content", "edit_influencer_backstory"],
+        ),
         model_fallback,
         verify_artifact,
     ],

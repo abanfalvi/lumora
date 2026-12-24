@@ -2,9 +2,9 @@
 
 import threading
 import time
+from datetime import UTC
 
 from src.jobs import store
-
 
 DAILY = {"frequency": "daily", "time": "09:00", "day": None, "timezone": "UTC"}
 
@@ -74,9 +74,9 @@ def test_lease_ttl_break():
 
 
 def test_routines():
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     past = (now - timedelta(minutes=1)).isoformat()
     future = (now + timedelta(hours=1)).isoformat()
 
@@ -113,11 +113,16 @@ def test_simultaneous_acquires_give_exactly_one_winner():
         def take(holder):
             start.wait()
             try:
-                results.append(store.try_acquire_lease(f"thread-{round_number}", holder))
+                results.append(
+                    store.try_acquire_lease(f"thread-{round_number}", holder)
+                )
             except Exception as error:
                 results.append(error)
 
-        threads = [threading.Thread(target=take, args=(holder,)) for holder in ("api:1", "worker-1")]
+        threads = [
+            threading.Thread(target=take, args=(holder,))
+            for holder in ("api:1", "worker-1")
+        ]
         for thread in threads:
             thread.start()
         for thread in threads:

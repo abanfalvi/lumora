@@ -1,4 +1,5 @@
 """Stopping a turn: its worker threads give up, and its chat can go on."""
+
 import asyncio
 import threading
 
@@ -32,7 +33,9 @@ def _call(name, id):
 
 def _agent(replies, tools, saver=None):
     model = RecordingModel(messages=iter(replies), seen=[])
-    return create_agent(model, tools, middleware=[TurnGuard()], checkpointer=saver), model
+    return create_agent(
+        model, tools, middleware=[TurnGuard()], checkpointer=saver
+    ), model
 
 
 def test_stop_reaches_nested_work_and_the_chat_goes_on():
@@ -46,7 +49,9 @@ def test_stop_reaches_nested_work_and_the_chat_goes_on():
         release.wait(5)
         return "image"
 
-    specialist, specialist_model = _agent([_call("generate_image", "s1"), AIMessage("never asked for")], [generate_image])
+    specialist, specialist_model = _agent(
+        [_call("generate_image", "s1"), AIMessage("never asked for")], [generate_image]
+    )
 
     @tool
     def call_specialist() -> str:
@@ -59,7 +64,11 @@ def test_stop_reaches_nested_work_and_the_chat_goes_on():
         finally:
             ended.set()
 
-    agent, model = _agent([_call("call_specialist", "a1"), AIMessage("Sure.")], [call_specialist], InMemorySaver())
+    agent, model = _agent(
+        [_call("call_specialist", "a1"), AIMessage("Sure.")],
+        [call_specialist],
+        InMemorySaver(),
+    )
     config = {"configurable": {"thread_id": "t"}}
 
     async def events():
@@ -79,16 +88,30 @@ def test_stop_reaches_nested_work_and_the_chat_goes_on():
     result = asyncio.run(scenario())
     assert outcome == [TurnStopped]
     assert len(specialist_model.seen) == 1  # no model call after the stop
-    assert [type(m) for m in model.seen[-1]] == [HumanMessage, AIMessage, ToolMessage, HumanMessage]
+    assert [type(m) for m in model.seen[-1]] == [
+        HumanMessage,
+        AIMessage,
+        ToolMessage,
+        HumanMessage,
+    ]
     assert model.seen[-1][2].tool_call_id == "a1"
     assert result["messages"][-1].content == "Sure."
 
 
 def test_only_unanswered_calls_are_repaired():
-    both = AIMessage("", tool_calls=[{"name": "t", "args": {}, "id": i} for i in ("1", "2")])
-    messages = [HumanMessage("a"), both, ToolMessage("done", tool_call_id="2"), HumanMessage("b")]
+    both = AIMessage(
+        "", tool_calls=[{"name": "t", "args": {}, "id": i} for i in ("1", "2")]
+    )
+    messages = [
+        HumanMessage("a"),
+        both,
+        ToolMessage("done", tool_call_id="2"),
+        HumanMessage("b"),
+    ]
     update = TurnGuard().before_agent({"messages": messages}, None)
-    assert [m.tool_call_id for m in update["messages"] if isinstance(m, ToolMessage)] == ["1", "2"]
+    assert [
+        m.tool_call_id for m in update["messages"] if isinstance(m, ToolMessage)
+    ] == ["1", "2"]
     assert TurnGuard().before_agent({"messages": update["messages"][1:]}, None) is None
 
 
@@ -123,7 +146,10 @@ def test_an_unexpected_failure_is_logged(caplog):
         turn = turns.start(1, events(), record)
         return [event async for event in turn.follow()]
 
-    assert asyncio.run(scenario())[-2] == {"type": "error", "message": turns.FAILED_MESSAGE}
+    assert asyncio.run(scenario())[-2] == {
+        "type": "error",
+        "message": turns.FAILED_MESSAGE,
+    }
     assert "RuntimeError: database is locked" in caplog.text
 
 

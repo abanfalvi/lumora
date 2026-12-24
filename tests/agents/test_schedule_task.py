@@ -25,7 +25,13 @@ def chat(tmp_path, monkeypatch):
 
 
 def schedule(chat, message="post every Monday", **overrides) -> str:
-    args = {"instruction": "write the post", "frequency": "weekly", "time": "09:00", "weekday": "Monday", **overrides}
+    args = {
+        "instruction": "write the post",
+        "frequency": "weekly",
+        "time": "09:00",
+        "weekday": "Monday",
+        **overrides,
+    }
     return run_tool(chat, AgentTools.schedule_task, args, message)
 
 
@@ -47,11 +53,17 @@ def test_it_creates_the_task_once(chat):
     assert schedule(chat).startswith("Already scheduled")
 
     (routine,) = store.list_routines()
-    assert (routine["frequency"], routine["day"], routine["timezone"]) == ("weekly", 0, "Europe/Budapest")
+    assert (routine["frequency"], routine["day"], routine["timezone"]) == (
+        "weekly",
+        0,
+        "Europe/Budapest",
+    )
     assert routine["influencer_id"] == chat["influencer_id"]
 
 
-@pytest.mark.parametrize("overrides", [{"weekday": None}, {"time": "9am"}, {"frequency": "monthly"}])
+@pytest.mark.parametrize(
+    "overrides", [{"weekday": None}, {"time": "9am"}, {"frequency": "monthly"}]
+)
 def test_an_incomplete_schedule_creates_nothing(chat, overrides):
     assert schedule(chat, **overrides).startswith("Not scheduled")
     assert store.list_routines() == []
@@ -67,18 +79,29 @@ def test_it_lists_edits_and_deletes_a_task(chat):
     schedule(chat)
     (routine,) = store.list_routines()
     task = {"task_id": routine["id"]}
-    assert "every Monday at 09:00" in run_tool(chat, AgentTools.list_scheduled_tasks, {})
+    assert "every Monday at 09:00" in run_tool(
+        chat, AgentTools.list_scheduled_tasks, {}
+    )
 
     edit = AgentTools.edit_scheduled_task
-    assert "every Friday at 09:00" in run_tool(chat, edit, {**task, "weekday": "Friday"})
+    assert "every Friday at 09:00" in run_tool(
+        chat, edit, {**task, "weekday": "Friday"}
+    )
     assert "paused" in run_tool(chat, edit, {**task, "paused": True})
-    assert "daily at 18:30" in run_tool(chat, edit, {**task, "frequency": "daily", "time": "18:30", "paused": False})
-    assert run_tool(chat, edit, {**task, "frequency": "monthly"}).startswith("Not changed")
+    assert "daily at 18:30" in run_tool(
+        chat, edit, {**task, "frequency": "daily", "time": "18:30", "paused": False}
+    )
+    assert run_tool(chat, edit, {**task, "frequency": "monthly"}).startswith(
+        "Not changed"
+    )
 
     run_tool(chat, edit, {**task, "instruction": "write two posts"})
     assert store.get_routine(routine["id"])["instruction"] == "write two posts"
 
-    assert run_tool(chat, AgentTools.delete_scheduled_task, task) == f"Deleted task #{routine['id']}."
+    assert (
+        run_tool(chat, AgentTools.delete_scheduled_task, task)
+        == f"Deleted task #{routine['id']}."
+    )
     assert store.list_routines() == []
 
 

@@ -1,15 +1,16 @@
-from typing import TypedDict, Literal, Optional, Dict, List, Annotated
-from typing_extensions import NotRequired
+from typing import Annotated, Literal, NotRequired, TypedDict
+
 
 def _merge_profile_summaries(
-    old: Optional[Dict[str, str]], new: Dict[str, str]
-) -> Dict[str, str]:
+    old: dict[str, str] | None, new: dict[str, str]
+) -> dict[str, str]:
     """Reducer for profile_summaries: merges a node's update into the running
     dict. Returns a fresh dict — replay after a review resume must not
     mutate `old`. Later updates win per key."""
     merged = dict(old or {})
     merged.update(new or {})
     return merged
+
 
 class PersonaWorkflowState(TypedDict):
     prompt: NotRequired[str]
@@ -18,9 +19,9 @@ class PersonaWorkflowState(TypedDict):
     personality: NotRequired[str]
     backstory: NotRequired[str]
     voice_name: NotRequired[str]
-    profile_summaries: NotRequired[Annotated[Dict[str, dict], _merge_profile_summaries]]
+    profile_summaries: NotRequired[Annotated[dict[str, dict], _merge_profile_summaries]]
     # Profile name -> the reviewer's feedback, for the revision round in progress.
-    rejections: NotRequired[Dict[str, str]]
-    approved_profiles: NotRequired[List[str]]
+    rejections: NotRequired[dict[str, str]]
+    approved_profiles: NotRequired[list[str]]
     status: Literal["approved", "needs_revision"]
-    feedback: Optional[str]
+    feedback: str | None

@@ -3,6 +3,7 @@
 Credentials are never serialized back to the client — connections list
 metadata only, and the decrypted secrets stay server-side.
 """
+
 from __future__ import annotations
 
 import os
@@ -40,7 +41,10 @@ async def _capability(provider_name: str) -> AuthCapability:
         _auth_cache[provider_name] = capability
         _fallback_cache.pop(provider_name, None)
     else:
-        _fallback_cache[provider_name] = (time.monotonic() + FALLBACK_TTL_SECONDS, capability)
+        _fallback_cache[provider_name] = (
+            time.monotonic() + FALLBACK_TTL_SECONDS,
+            capability,
+        )
     return capability
 
 
@@ -68,7 +72,10 @@ async def _fresh_or_409(connection_id: int):
 
 # ---------- providers ----------
 
-def _provider_option(provider, capability: AuthCapability, connections: list[dict]) -> dict:
+
+def _provider_option(
+    provider, capability: AuthCapability, connections: list[dict]
+) -> dict:
     mine = [c for c in connections if c["provider"] == provider.name]
     return {
         "name": provider.name,
@@ -83,7 +90,8 @@ def _provider_option(provider, capability: AuthCapability, connections: list[dic
             "kind": capability.kind,
             "registration": capability.registration,
             "fields": [
-                {"key": f.key, "label": f.label, "secret": f.secret} for f in capability.fields
+                {"key": f.key, "label": f.label, "secret": f.secret}
+                for f in capability.fields
             ],
         },
     }
@@ -126,13 +134,11 @@ async def list_provider_tools(provider_name: str):
         tools = await provider.get_tools(credentials)
     except Exception as exc:
         raise HTTPException(502, f"Couldn't list tools: {exc}") from None
-    return [
-        {"name": t.name}
-        for t in tools
-    ]
+    return [{"name": t.name} for t in tools]
 
 
 # ---------- connections ----------
+
 
 @router.get("/connections")
 def list_connections():
@@ -151,12 +157,15 @@ async def create_connection(body: ConnectionIn):
     capability = await _capability(body.provider)
     if capability.kind == "oauth":
         raise HTTPException(
-            400, f"{provider.display_name} supports OAuth — connect through the OAuth flow instead."
+            400,
+            f"{provider.display_name} supports OAuth — connect through the OAuth flow instead.",
         )
     error = await provider.test_connection(body.credentials)
     if error:
         raise HTTPException(422, f"Connection test failed: {error}")
-    return db.create_connection(body.provider, body.label.strip(), "api_key", body.credentials)
+    return db.create_connection(
+        body.provider, body.label.strip(), "api_key", body.credentials
+    )
 
 
 class TestIn(BaseModel):
@@ -177,7 +186,8 @@ def delete_connection(connection_id: int):
     # go on publishing through the default account.
     if users := db.connection_users(connection_id):
         raise HTTPException(
-            409, f"{', '.join(users)} still publish through this connection. Change or clear their channel first."
+            409,
+            f"{', '.join(users)} still publish through this connection. Change or clear their channel first.",
         )
     db.delete_connection(connection_id)
 
@@ -203,9 +213,13 @@ async def list_channels(connection_id: int):
 
 # ---------- OAuth ----------
 
+
 @router.get("/providers/{provider_name}/oauth/start")
 async def oauth_start(
-    provider_name: str, request: Request, label: str = "", connection_id: int | None = None
+    provider_name: str,
+    request: Request,
+    label: str = "",
+    connection_id: int | None = None,
 ):
     """Start signing in. With `connection_id`, the result replaces that
     connection's sign-in, so its channel mappings stay."""
@@ -217,7 +231,9 @@ async def oauth_start(
     try:
         url = await _broker_for(request).start(provider, label.strip(), connection_id)
     except Exception as exc:
-        raise HTTPException(502, f"Couldn't start OAuth with {provider.display_name}: {exc}") from None
+        raise HTTPException(
+            502, f"Couldn't start OAuth with {provider.display_name}: {exc}"
+        ) from None
     return {"url": url}
 
 
@@ -233,7 +249,9 @@ def _frontend_url() -> str:
 
 
 @router.get("/oauth/callback")
-async def oauth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+async def oauth_callback(
+    request: Request, code: str = "", state: str = "", error: str = ""
+):
     if error:
         raise HTTPException(400, f"OAuth failed: {error}")
     try:
@@ -243,13 +261,16 @@ async def oauth_callback(request: Request, code: str = "", state: str = "", erro
     if flow.connection_id is None:
         db.create_connection(flow.provider, flow.label, "oauth", credentials)
     elif db.get_connection(flow.connection_id) is None:
-        raise HTTPException(404, "That connection was deleted while you were signing in.")
+        raise HTTPException(
+            404, "That connection was deleted while you were signing in."
+        )
     else:
         await replace_credentials(flow.connection_id, credentials)
     return RedirectResponse(f"{_frontend_url()}/#/connectors/{flow.provider}")
 
 
 # ---------- channel mappings ----------
+
 
 @router.get("/influencers/{influencer_id}/channel")
 def get_mapping(influencer_id: int):
@@ -268,7 +289,9 @@ def put_mapping(influencer_id: int, body: MappingIn):
         raise HTTPException(404, "Influencer not found")
     if db.get_connection(body.connection_id) is None:
         raise HTTPException(404, "Connection not found")
-    return db.set_channel_mapping(influencer_id, body.connection_id, body.channel_id, body.channel_name)
+    return db.set_channel_mapping(
+        influencer_id, body.connection_id, body.channel_id, body.channel_name
+    )
 
 
 @router.delete("/influencers/{influencer_id}/channel", status_code=204)

@@ -3,12 +3,13 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.runnables.config import ensure_config
@@ -47,28 +48,40 @@ _file_handler: logging.Handler | None = None
 _lookups = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cost-lookup")
 
 
-def _write(metadata: dict, model: str | None, *, input_tokens: int | None = None,
-           output_tokens: int | None = None, cost: float | None = None,
-           generation_id: str | None = None) -> None:
+def _write(
+    metadata: dict,
+    model: str | None,
+    *,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+    cost: float | None = None,
+    generation_id: str | None = None,
+) -> None:
     global _file_handler
     with _handler_lock:
         if _file_handler is None:  # opened on the first call, not at import
             LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-            _file_handler = RotatingFileHandler(LOG_PATH, maxBytes=1_000_000, backupCount=5, encoding="utf-8")
+            _file_handler = RotatingFileHandler(
+                LOG_PATH, maxBytes=1_000_000, backupCount=5, encoding="utf-8"
+            )
             _logger.addHandler(_file_handler)
     agent = metadata.get("lc_agent_name")
-    _logger.info(json.dumps({
-        "time": datetime.now(timezone.utc).isoformat(),
-        "department": DEPARTMENTS.get(agent),
-        "agent": agent,
-        "node": metadata.get("langgraph_node"),
-        "thread_id": metadata.get("thread_id"),
-        "model": model,
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "cost": cost,  # USD; null when the provider reports no price
-        "generation_id": generation_id,
-    }))
+    _logger.info(
+        json.dumps(
+            {
+                "time": datetime.now(UTC).isoformat(),
+                "department": DEPARTMENTS.get(agent),
+                "agent": agent,
+                "node": metadata.get("langgraph_node"),
+                "thread_id": metadata.get("thread_id"),
+                "model": model,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cost": cost,  # USD; null when the provider reports no price
+                "generation_id": generation_id,
+            }
+        )
+    )
 
 
 class UsageLogger(BaseCallbackHandler):
@@ -77,7 +90,9 @@ class UsageLogger(BaseCallbackHandler):
     def __init__(self) -> None:
         self._runs: dict = {}  # run_id -> the metadata the call started with
 
-    def on_chat_model_start(self, serialized, messages, *, run_id, metadata=None, **kwargs) -> None:
+    def on_chat_model_start(
+        self, serialized, messages, *, run_id, metadata=None, **kwargs
+    ) -> None:
         self._runs[run_id] = metadata or {}
 
     def on_llm_end(self, response, *, run_id, **kwargs) -> None:
@@ -101,7 +116,9 @@ class UsageLogger(BaseCallbackHandler):
 
 
 # A context variable with a default is how LangChain lets a callback attach itself to every run.
-_usage_logger: ContextVar[UsageLogger] = ContextVar("usage_logger", default=UsageLogger())
+_usage_logger: ContextVar[UsageLogger] = ContextVar(
+    "usage_logger", default=UsageLogger()
+)
 register_configure_hook(_usage_logger, inheritable=True)
 
 
@@ -117,7 +134,11 @@ def _look_up_cost(metadata: dict, model: str, generation_id: str) -> None:
         with OpenRouter(api_key=os.environ.get("OPENROUTER_API_KEY")) as client:
             for attempt in range(_LOOKUP_ATTEMPTS):
                 try:
-                    cost = float(client.generations.get_generation(id=generation_id).data.total_cost)
+                    cost = float(
+                        client.generations.get_generation(
+                            id=generation_id
+                        ).data.total_cost
+                    )
                     break
                 except Exception:  # usually "not published yet"
                     if attempt == _LOOKUP_ATTEMPTS - 1:
@@ -141,15 +162,21 @@ def record_response(model: str, response: Any) -> None:
     _write(
         metadata,
         model,
-        input_tokens=_number(getattr(usage, "prompt_tokens", getattr(usage, "input_tokens", None))),
-        output_tokens=_number(getattr(usage, "completion_tokens", getattr(usage, "output_tokens", None))),
+        input_tokens=_number(
+            getattr(usage, "prompt_tokens", getattr(usage, "input_tokens", None))
+        ),
+        output_tokens=_number(
+            getattr(usage, "completion_tokens", getattr(usage, "output_tokens", None))
+        ),
         cost=cost,
     )
     if cost is not None:
         set_span_details(total_cost=cost)
 
 
-def tracked_call(name: str, model: str, call: Callable[[], Any], prompt: str | None = None) -> Any:
+def tracked_call(
+    name: str, model: str, call: Callable[[], Any], prompt: str | None = None
+) -> Any:
     """Run an SDK call as its own Opik span and record its usage. The response is not captured: it is media."""
 
     raise_if_stopped()

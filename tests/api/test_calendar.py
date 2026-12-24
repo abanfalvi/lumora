@@ -1,4 +1,5 @@
 """The calendar API: every linked influencer's CALENDAR.json, merged by date."""
+
 import json
 
 import pytest
@@ -32,7 +33,9 @@ def _write_calendar(influencers_dir, slug, content):
     folder = influencers_dir / slug
     folder.mkdir(parents=True)
     path = folder / "CALENDAR.json"
-    path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+    path.write_text(
+        content if isinstance(content, str) else json.dumps(content), encoding="utf-8"
+    )
     return path
 
 
@@ -45,11 +48,17 @@ def _get_calendar():
 
 
 def test_calendars_are_merged_and_sorted_by_date(influencers_dir):
-    _write_calendar(influencers_dir, "ada_lane", {
-        "2026-09-07": [_entry("a2", "Ada later")],
-        "2026-09-05": [_entry("a1", "Ada first", status="POSTED")],
-    })
-    _write_calendar(influencers_dir, "bo_park", {"2026-09-06": [_entry("b1", "Bo middle")]})
+    _write_calendar(
+        influencers_dir,
+        "ada_lane",
+        {
+            "2026-09-07": [_entry("a2", "Ada later")],
+            "2026-09-05": [_entry("a1", "Ada first", status="POSTED")],
+        },
+    )
+    _write_calendar(
+        influencers_dir, "bo_park", {"2026-09-06": [_entry("b1", "Bo middle")]}
+    )
 
     body = _get_calendar()
 
@@ -76,10 +85,14 @@ def test_no_slug_or_no_calendar_means_no_posts(influencers_dir):
 
 def test_bad_items_are_skipped_with_warnings(influencers_dir):
     _write_calendar(influencers_dir, "broken", "{not json")
-    _write_calendar(influencers_dir, "mixed", {
-        "2026-09-05": [_entry("ok", "Good post"), "not a post"],
-        "next tuesday": [_entry("bad", "Bad date")],
-    })
+    _write_calendar(
+        influencers_dir,
+        "mixed",
+        {
+            "2026-09-05": [_entry("ok", "Good post"), "not a post"],
+            "next tuesday": [_entry("bad", "Bad date")],
+        },
+    )
 
     body = _get_calendar()
 
@@ -92,7 +105,9 @@ def test_bad_items_are_skipped_with_warnings(influencers_dir):
 
 
 def test_reading_does_not_modify_the_file(influencers_dir):
-    path = _write_calendar(influencers_dir, "ada_lane", {"2026-09-05": [_entry("a1", "Ada first")]})
+    path = _write_calendar(
+        influencers_dir, "ada_lane", {"2026-09-05": [_entry("a1", "Ada first")]}
+    )
     before = path.read_bytes()
     mtime = path.stat().st_mtime_ns
 

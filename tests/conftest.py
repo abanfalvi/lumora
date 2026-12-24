@@ -12,6 +12,7 @@ fast, deterministic, and runnable offline/in CI.
 Several tools/agents also load files (e.g. SYSTEM_PROMPT.md) via paths that
 are relative to the project root, so tests must run with that as the cwd.
 """
+
 import os
 import sys
 import tempfile
@@ -56,7 +57,9 @@ if "src.memory_store" not in sys.modules:
     sys.modules["src.memory_store"] = _fake_memory_store
 
 os.environ["OPIK_TRACK_DISABLE"] = "true"  # no traces leave the test run
-os.environ["ENVIRONMENT"] = "pytest"  # the Huey queue runs in immediate mode (src/jobs/queue.py)
+os.environ["ENVIRONMENT"] = (
+    "pytest"  # the Huey queue runs in immediate mode (src/jobs/queue.py)
+)
 
 # The jobs store and the Huey queue get a session-local home, so tests never
 # touch the real checkpoints/jobs.db or checkpoints/queue.db.

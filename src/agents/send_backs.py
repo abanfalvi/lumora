@@ -1,15 +1,16 @@
-from typing import Any
+from typing import Any, NotRequired
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import before_agent
 from langchain.messages import HumanMessage
-from typing_extensions import NotRequired
 
 MAX_SEND_BACKS = 3
 
 
 class SendBackState(AgentState):
-    send_backs: NotRequired[dict[str, int]]  # check name -> times it sent this run's answer back
+    send_backs: NotRequired[
+        dict[str, int]
+    ]  # check name -> times it sent this run's answer back
 
 
 def send_back(state: dict, check: str, feedback: str) -> dict[str, Any] | None:

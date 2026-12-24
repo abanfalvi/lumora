@@ -1,6 +1,7 @@
 """Deterministic unit tests for the Content Production Manager's own tools
 and routing config — no LLM call involved, so these should be fast and
 100% reproducible."""
+
 import json
 from pathlib import Path
 
@@ -39,7 +40,9 @@ def test_mark_posted_flips_only_the_matching_entry(tmp_path, monkeypatch):
     )
     runtime = _FakeRuntime(influencer_name="test_influencer")
 
-    result = ManagerTools.mark_posted.func(content_id="abc123", date="2026-09-01", runtime=runtime)
+    result = ManagerTools.mark_posted.func(
+        content_id="abc123", date="2026-09-01", runtime=runtime
+    )
 
     assert result.update["messages"][0].content == "abc123 has been set to POSTED"
     updated = json.loads(calendar_path.read_text(encoding="utf-8"))
@@ -52,11 +55,17 @@ def test_mark_posted_unknown_id_leaves_calendar_unchanged(tmp_path, monkeypatch)
     calendar_path = _write_calendar(
         tmp_path,
         "test_influencer",
-        {"2026-09-01": [{"id": "abc123", "theme": "morning routine", "status": "PLANNED"}]},
+        {
+            "2026-09-01": [
+                {"id": "abc123", "theme": "morning routine", "status": "PLANNED"}
+            ]
+        },
     )
     runtime = _FakeRuntime(influencer_name="test_influencer")
 
-    ManagerTools.mark_posted.func(content_id="does-not-exist", date="2026-09-01", runtime=runtime)
+    ManagerTools.mark_posted.func(
+        content_id="does-not-exist", date="2026-09-01", runtime=runtime
+    )
 
     updated = json.loads(calendar_path.read_text(encoding="utf-8"))
     assert updated["2026-09-01"][0]["status"] == "PLANNED"

@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from huey import crontab
 from langchain_core.messages import AIMessage, HumanMessage
@@ -25,7 +25,9 @@ ROUTINE_INTERRUPTED_MESSAGE = (
     "A scheduled routine was interrupted because the worker restarted. "
     "Check what was done; it runs again at its next scheduled time."
 )
-ROUTINE_FAILED_MESSAGE = "This scheduled run failed. The task runs again at its next scheduled time."
+ROUTINE_FAILED_MESSAGE = (
+    "This scheduled run failed. The task runs again at its next scheduled time."
+)
 
 
 def _content_to_text(content) -> str:
@@ -49,7 +51,10 @@ def _retry_or_give_up(job: dict, reschedule) -> None:
     if attempts >= MAX_DELIVERY_ATTEMPTS:
         note = f"Delivery gave up after {attempts} attempts (thread busy or invoke failing)."
         store.finish_job(
-            job["id"], job["status"], result=job["result"], error=((job["error"] or "") + " " + note).strip()
+            job["id"],
+            job["status"],
+            result=job["result"],
+            error=((job["error"] or "") + " " + note).strip(),
         )
         logger.error("Job %s: %s", job["id"], note)
         return
@@ -65,6 +70,7 @@ def _acquire_or_retry(job: dict, holder: str, reschedule) -> bool:
 
 
 # ---------- video creator jobs ----------
+
 
 async def _run_video_creator(job: dict) -> dict:
     """The creator's final answer and the URL of the video it uploaded, if any."""
@@ -83,17 +89,24 @@ async def _run_video_creator(job: dict) -> dict:
     sbx = await asyncio.to_thread(create_sandbox, thread)
     try:
         # One folder walk per brief; the sub-agent looks each upload up in this index.
-        index = await asyncio.to_thread(index_media_files, payload.get("influencer_name") or "")
+        index = await asyncio.to_thread(
+            index_media_files, payload.get("influencer_name") or ""
+        )
         result = await video_creator_agent.ainvoke(
             {
                 "messages": payload["prompt"],
                 "influencer_name": payload.get("influencer_name"),
                 "sandbox_id": sbx.sandbox_id,
-                "media_index": {name: [str(p) for p in paths] for name, paths in index.items()},
+                "media_index": {
+                    name: [str(p) for p in paths] for name, paths in index.items()
+                },
             },
             config={"configurable": {"thread_id": thread}},
         )
-        return {"text": _content_to_text(result["messages"][-1].content), "video_url": result.get("video_url")}
+        return {
+            "text": _content_to_text(result["messages"][-1].content),
+            "video_url": result.get("video_url"),
+        }
     finally:
         await asyncio.to_thread(kill_sandbox, sbx.sandbox_id)
 
@@ -102,12 +115,19 @@ def _attach_video(job: dict, outcome: dict) -> str:
     """Check the finished video and record it on its calendar entry. Returns what
     to tell the orchestrator; a video that failed a check is neither recorded nor linked."""
     from ..agents.content_production.blocked import set_block
-    from ..agents.content_production.specialists.sm_writer_agent.guardrails import VIDEO_PENDING, review_video
-    from ..agents.content_production.specialists.sm_writer_agent.tools import update_calendar
+    from ..agents.content_production.specialists.sm_writer_agent.guardrails import (
+        VIDEO_PENDING,
+        review_video,
+    )
+    from ..agents.content_production.specialists.sm_writer_agent.tools import (
+        update_calendar,
+    )
 
     url = outcome["video_url"]
     if not url:
-        raise RuntimeError(f"The video creator finished without uploading a video. It said: {outcome['text']}")
+        raise RuntimeError(
+            f"The video creator finished without uploading a video. It said: {outcome['text']}"
+        )
     influencer_name = job["payload"].get("influencer_name")
     content_id = job["payload"].get("content_id")
     problems = review_video(influencer_name, content_id, url)
@@ -117,7 +137,9 @@ def _attach_video(job: dict, outcome: dict) -> str:
             f"was not recorded on it. {' '.join(problems)}"
         )
     else:
-        update_calendar(influencer_name, "append", content_id, is_caption=False, url=url)
+        update_calendar(
+            influencer_name, "append", content_id, is_caption=False, url=url
+        )
         result = (
             f"The video passed the safety and character checks and was recorded on entry {content_id}: "
             f"{url}\n{outcome['text']}"
@@ -162,6 +184,7 @@ def run_video_creator(job_id: int) -> None:
 
 # ---------- delivery to the orchestrator ----------
 
+
 def _steering_message(job: dict) -> str:
     payload = job["payload"]
     outcome = "finished" if job["status"] == "done" else "failed"
@@ -200,7 +223,7 @@ def _after(messages: list, message_id: str) -> list | None:
     """The messages that followed this one, or None if it never reached the thread."""
     for index, message in enumerate(messages):
         if message.id == message_id:
-            return messages[index + 1:]
+            return messages[index + 1 :]
     return None
 
 
@@ -215,7 +238,9 @@ def _replied(messages: list) -> bool:
     return isinstance(messages[-1], AIMessage) and not messages[-1].tool_calls
 
 
-def _log_turn(thread_id: str, messages: list, message_id: str, error: str | None = None) -> None:
+def _log_turn(
+    thread_id: str, messages: list, message_id: str, error: str | None = None
+) -> None:
     """Show the run in the chat. The run has happened by now, so a logging
     failure must not fail the job: a retry would repeat what the orchestrator did."""
     from ..api.chat import record_background_turn
@@ -269,7 +294,9 @@ async def _invoke_orchestrator(thread_id: str, text: str, message_id: str) -> No
         text = await apply_chat_context(agent, config, await state(), influencer, text)
 
     try:
-        result = await agent.ainvoke({"messages": [HumanMessage(content=text, id=message_id)]}, config=config)
+        result = await agent.ainvoke(
+            {"messages": [HumanMessage(content=text, id=message_id)]}, config=config
+        )
     except Exception as error:
         messages = await checkpointed()
         if _acted(_after(messages, message_id) or []):
@@ -305,7 +332,9 @@ def _deliver_result_job(job_id: int) -> None:
         return
     _release_pending_video(job)
     holder = f"worker-delivery-{job_id}-{uuid.uuid4().hex}"
-    reschedule = lambda jid: deliver_result.schedule(args=(jid,), delay=DELIVERY_RETRY_SECONDS)
+    reschedule = lambda jid: deliver_result.schedule(
+        args=(jid,), delay=DELIVERY_RETRY_SECONDS
+    )
     if not _acquire_or_retry(job, holder, reschedule):
         return
     try:
@@ -316,13 +345,24 @@ def _deliver_result_job(job_id: int) -> None:
             # Not sent again: the routine's next run does the work.
             loop.run(_post_routine_notice(job, ROUTINE_INTERRUPTED_MESSAGE))
         else:
-            loop.run(_invoke_orchestrator(job["callback_thread"], _steering_message(job), f"background-job-{job_id}"))
+            loop.run(
+                _invoke_orchestrator(
+                    job["callback_thread"],
+                    _steering_message(job),
+                    f"background-job-{job_id}",
+                )
+            )
         store.mark_delivered(job_id)  # before the lease is released
     except RunNotRepeatable as error:
-        logger.error("Job %s: delivery failed partway and is not retried", job_id, exc_info=error)
+        logger.error(
+            "Job %s: delivery failed partway and is not retried", job_id, exc_info=error
+        )
         note = "Delivery failed after the orchestrator had started acting; not retried."
         store.finish_job(
-            job_id, job["status"], result=job["result"], error=((job["error"] or "") + " " + note).strip()
+            job_id,
+            job["status"],
+            result=job["result"],
+            error=((job["error"] or "") + " " + note).strip(),
         )
         store.mark_delivered(job_id)
     except Exception:
@@ -339,6 +379,7 @@ def deliver_result(job_id: int) -> None:
 
 # ---------- scheduled routines ----------
 
+
 def _run_routine_turn_job(job_id: int) -> None:
     job = store.get_job(job_id)
     if job is None or job["status"] != "queued":
@@ -350,14 +391,20 @@ def _run_routine_turn_job(job_id: int) -> None:
         return
     holder = f"worker-routine-{job_id}"
     if not _acquire_or_retry(
-        job, holder, lambda jid: run_routine_turn.schedule(args=(jid,), delay=DELIVERY_RETRY_SECONDS)
+        job,
+        holder,
+        lambda jid: run_routine_turn.schedule(
+            args=(jid,), delay=DELIVERY_RETRY_SECONDS
+        ),
     ):
         return
     store.set_job_running(job_id)
     try:
         influencer = _chat_influencer(job["callback_thread"])
         if influencer is None:
-            store.finish_job(job_id, "done", result="skipped: the run's chat was deleted")
+            store.finish_job(
+                job_id, "done", result="skipped: the run's chat was deleted"
+            )
             store.mark_delivered(job_id)
             return
         if not influencer["slug"]:
@@ -371,17 +418,27 @@ def _run_routine_turn_job(job_id: int) -> None:
             f"[Scheduled routine #{payload['routine_id']}] {payload['instruction']}\n"
             "This is an automated scheduled run, not a message from the user. Carry out the instruction."
         )
-        loop.run(_invoke_orchestrator(job["callback_thread"], text, f"background-job-{job_id}"))
+        loop.run(
+            _invoke_orchestrator(
+                job["callback_thread"], text, f"background-job-{job_id}"
+            )
+        )
         store.finish_job(job_id, "done", result="delivered")
         store.mark_delivered(job_id)
     except Exception as error:
         logger.exception("Routine turn job %s failed", job_id)
         store.finish_job(job_id, "failed", error=repr(error))
-        if not isinstance(error, RunNotRepeatable):  # that one is already noted in the chat
+        if not isinstance(
+            error, RunNotRepeatable
+        ):  # that one is already noted in the chat
             try:
-                loop.run(_post_routine_notice(job, ROUTINE_FAILED_MESSAGE))  # or the run's chat stays blank
+                loop.run(
+                    _post_routine_notice(job, ROUTINE_FAILED_MESSAGE)
+                )  # or the run's chat stays blank
             except Exception:
-                logger.exception("Could not report the failure of job %s in its chat", job_id)
+                logger.exception(
+                    "Could not report the failure of job %s in its chat", job_id
+                )
     finally:
         store.release_lease(job["callback_thread"], holder)
 
@@ -406,14 +463,18 @@ def fire_routine(routine: dict) -> int:
     from ..api import db
 
     title = db.chat_title(routine["instruction"])
-    chat = db.create_chat(routine["influencer_id"], title=title, routine_id=routine["id"])
+    chat = db.create_chat(
+        routine["influencer_id"], title=title, routine_id=routine["id"]
+    )
     store.register_audit(chat["thread_id"], chat["id"])
     payload = {
         "routine_id": routine["id"],
         "chat_id": chat["id"],
         "instruction": routine["instruction"],
     }
-    job_id = store.create_job("routine_turn", payload, callback_thread=chat["thread_id"])
+    job_id = store.create_job(
+        "routine_turn", payload, callback_thread=chat["thread_id"]
+    )
     run_routine_turn.schedule(args=(job_id,), delay=1)
     return job_id
 
@@ -425,7 +486,7 @@ def _reconcile_routines_impl(now: datetime | None = None) -> list[int]:
     database, fires missed while the consumer was down are caught on the first
     sweep after it comes back.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     job_ids = []
     for routine in store.due_routines(now.isoformat()):
         store.advance_routine(routine["id"], schedule.next_run(routine, now))
@@ -439,6 +500,7 @@ def reconcile_routines() -> None:
 
 
 # ---------- scheduled audits ----------
+
 
 @huey.periodic_task(crontab(minute="*/5"))
 def audit_idle_chats() -> None:
@@ -466,12 +528,19 @@ def _task_text(payload: dict) -> str:
 def _already_acted(messages: list, message_id: str) -> bool:
     """Whether the agent already tried to reply to the event's message, or finished
     without replying. Reading calls alone leave the event safe to run again."""
-    index = next((i for i, m in enumerate(messages) if getattr(m, "id", None) == message_id), None)
+    index = next(
+        (i for i, m in enumerate(messages) if getattr(m, "id", None) == message_id),
+        None,
+    )
     if index is None:
         return False
     return any(
-        m.type == "ai" and (not m.tool_calls or any(c["name"] == "reply_to_comment" for c in m.tool_calls))
-        for m in messages[index + 1:]
+        m.type == "ai"
+        and (
+            not m.tool_calls
+            or any(c["name"] == "reply_to_comment" for c in m.tool_calls)
+        )
+        for m in messages[index + 1 :]
     )
 
 
@@ -484,7 +553,9 @@ def _invoke_engagement(job: dict) -> None:
     middleware are synchronous."""
     from langchain_core.messages import HumanMessage
 
-    from ..agents.engagement_community.comments_management.specialist_agent import response_engagement_agent
+    from ..agents.engagement_community.comments_management.specialist_agent import (
+        response_engagement_agent,
+    )
 
     payload = job["payload"]
     config = {"configurable": {"thread_id": payload["thread_id"]}}
@@ -511,7 +582,11 @@ def _retry_engagement_or_give_up(job: dict, error: str | None) -> None:
     store.set_job_attempts(job["id"], attempts)
     if attempts >= MAX_ENGAGEMENT_ATTEMPTS:
         note = f"Engagement event gave up after {attempts} attempts."
-        store.finish_job(job["id"], "failed", error=((error or job["error"] or "") + " " + note).strip())
+        store.finish_job(
+            job["id"],
+            "failed",
+            error=((error or job["error"] or "") + " " + note).strip(),
+        )
         logger.error("Job %s: %s", job["id"], note)
         return
     if error is not None:
@@ -521,7 +596,11 @@ def _retry_engagement_or_give_up(job: dict, error: str | None) -> None:
 
 def _run_engagement_event_job(job_id: int) -> None:
     job = store.get_job(job_id)
-    if job is None or job["status"] == "done" or job["attempts"] >= MAX_ENGAGEMENT_ATTEMPTS:
+    if (
+        job is None
+        or job["status"] == "done"
+        or job["attempts"] >= MAX_ENGAGEMENT_ATTEMPTS
+    ):
         return
     if job["status"] == "failed":
         store.requeue_job(job_id)  # a scheduled retry
@@ -553,6 +632,7 @@ def process_engagement_event(job_id: int) -> None:
 
 # ---------- consumer startup ----------
 
+
 def recover_interrupted() -> None:
     """Clean up after a worker that stopped without finishing. The app kills the
     worker outright on Windows, so nothing can be relied on to run at shutdown.
@@ -566,13 +646,21 @@ def recover_interrupted() -> None:
     for job_id in job_ids:
         deliver_result.schedule(args=(job_id,), delay=5)
     if job_ids:
-        logger.warning("Delivering %d jobs left over from the last run: %s", len(job_ids), job_ids)
+        logger.warning(
+            "Delivering %d jobs left over from the last run: %s", len(job_ids), job_ids
+        )
     # Engagement events deliver no chat message; an interrupted one is retried as a job.
-    event_job_ids = store.interrupted_engagement_jobs(INTERRUPTED_ERROR, MAX_ENGAGEMENT_ATTEMPTS)
+    event_job_ids = store.interrupted_engagement_jobs(
+        INTERRUPTED_ERROR, MAX_ENGAGEMENT_ATTEMPTS
+    )
     for job_id in event_job_ids:
         process_engagement_event.schedule(args=(job_id,), delay=5)
     if event_job_ids:
-        logger.warning("Retrying %d engagement events left over from the last run: %s", len(event_job_ids), event_job_ids)
+        logger.warning(
+            "Retrying %d engagement events left over from the last run: %s",
+            len(event_job_ids),
+            event_job_ids,
+        )
 
 
 TASK_BY_KIND = {

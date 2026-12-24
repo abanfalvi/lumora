@@ -1,60 +1,120 @@
-from typing import Any, Callable
-from pydantic import BaseModel, Field
-import base64, os, re, logging
+import base64
+import logging
+import os
+import re
+from collections.abc import Callable
+from typing import Any
 
 from langchain.agents.middleware import after_agent, before_agent
-from langgraph.runtime import Runtime
 from langchain.messages import AIMessage, HumanMessage
+from langgraph.runtime import Runtime
 from openrouter import OpenRouter
+from pydantic import BaseModel, Field
 
 from .....models import SAFETY_MODEL, chat_model, fallback_models
+from .....paths import influencer_path
 from .....tracing import set_span_details, track_call
 from .....usage import tracked_call
 from ....send_backs import send_back
 from ...blocked import set_block
 from ...content_calendar import read_entry
 from .state import ContentCreatorState
-from .....paths import influencer_path
+
 
 class ConsistencyDimension(BaseModel):
-    match: bool = Field(description="True if this specific dimension matches the reference character/media, false if it visibly differs")
-    evidence: str = Field(description="One concise sentence citing exactly what was compared and why it does or doesn't match")
-
-class ConsistencyRubric(BaseModel):
-    face_identity: ConsistencyDimension = Field(description="Core facial identity: face shape, eyes (color/shape/spacing), nose, mouth/lips, cheekbones, jawline, chin — the features a viewer would use to recognize this specific person")
-    skin_tone: ConsistencyDimension = Field(description="Skin tone and texture, on both face and any visible body, matches the locked character across lighting/context differences")
-    hair: ConsistencyDimension = Field(description="Hair color, texture, and length match (styling/parting may vary if within the character's stated variation range)")
-    body_build: ConsistencyDimension = Field(description="Height impression, frame/build, and proportions match; no unexplained change in body type")
-    distinguishing_marks: ConsistencyDimension = Field(description="Tattoos, scars, piercings, moles, or birthmarks are present, correctly placed, and unchanged — none missing, added, or moved. Freckles are not a distinguishing mark")
-    consistent: bool = Field(description="Overall verdict: true only if every dimension above matches. Styling, outfit, pose, expression, setting, and lighting are expected to vary across posts and must NOT affect this verdict")
-    reasoning: str = Field(description="If not consistent, a concise summary of which dimension(s) failed and why. Leave empty if consistent.", default="")
-
-class CaptionDimension(BaseModel):
-    match: bool = Field(description="True if this specific dimension matches the influencer's established persona, false if it visibly differs")
-    evidence: str = Field(description="One concise sentence citing exactly what was compared and why it does or doesn't match")
-
-class CaptionRubric(BaseModel):
-    voice_and_tone: CaptionDimension = Field(description="The caption's formality, humor style, sentence rhythm, and any signature verbal tics/catchphrases match what's established in PERSONALITY.md's Communication Style & Tone section")
-    persona_accuracy: CaptionDimension = Field(description="Any factual claim, opinion, interest, or anecdote referenced in the caption is either already established in PERSONALITY.md/BACKSTORY.md, or is a plausible extension of it — nothing invents a new fact that contradicts the established persona")
-    values_alignment: CaptionDimension = Field(description="The caption's framing and any implied opinion is consistent with the influencer's stated core values — it doesn't contradict what she's established to care about or believe")
-    consistent: bool = Field(description="Overall verdict: true only if every dimension above matches")
-    reasoning: str = Field(description="If not consistent, a concise summary of which dimension(s) failed and why. Leave empty if consistent.", default="")
-
-consistency_model = chat_model("multimodal", temperature=0.2, max_tokens=2048, timeout=120000)
-caption_reviewer_model = chat_model("everyday", temperature=0.3, max_tokens=4096, timeout=120000)
-
-consistency_fallbacks = fallback_models("multimodal", temperature=0.2, max_tokens=2048, timeout=120000)
-caption_reviewer_fallbacks = fallback_models("everyday", temperature=0.3, max_tokens=4096, timeout=120000)
-
-
-def _structured(primary, fallbacks, schema):
-    return primary.with_structured_output(schema, method="json_schema", strict=True).with_fallbacks(
-        [model.with_structured_output(schema, method="json_schema", strict=True) for model in fallbacks]
+    match: bool = Field(
+        description="True if this specific dimension matches the reference character/media, false if it visibly differs"
+    )
+    evidence: str = Field(
+        description="One concise sentence citing exactly what was compared and why it does or doesn't match"
     )
 
 
-structured_consistency_model = _structured(consistency_model, consistency_fallbacks, ConsistencyRubric)
-structured_caption_model = _structured(caption_reviewer_model, caption_reviewer_fallbacks, CaptionRubric)
+class ConsistencyRubric(BaseModel):
+    face_identity: ConsistencyDimension = Field(
+        description="Core facial identity: face shape, eyes (color/shape/spacing), nose, mouth/lips, cheekbones, jawline, chin — the features a viewer would use to recognize this specific person"
+    )
+    skin_tone: ConsistencyDimension = Field(
+        description="Skin tone and texture, on both face and any visible body, matches the locked character across lighting/context differences"
+    )
+    hair: ConsistencyDimension = Field(
+        description="Hair color, texture, and length match (styling/parting may vary if within the character's stated variation range)"
+    )
+    body_build: ConsistencyDimension = Field(
+        description="Height impression, frame/build, and proportions match; no unexplained change in body type"
+    )
+    distinguishing_marks: ConsistencyDimension = Field(
+        description="Tattoos, scars, piercings, moles, or birthmarks are present, correctly placed, and unchanged — none missing, added, or moved. Freckles are not a distinguishing mark"
+    )
+    consistent: bool = Field(
+        description="Overall verdict: true only if every dimension above matches. Styling, outfit, pose, expression, setting, and lighting are expected to vary across posts and must NOT affect this verdict"
+    )
+    reasoning: str = Field(
+        description="If not consistent, a concise summary of which dimension(s) failed and why. Leave empty if consistent.",
+        default="",
+    )
+
+
+class CaptionDimension(BaseModel):
+    match: bool = Field(
+        description="True if this specific dimension matches the influencer's established persona, false if it visibly differs"
+    )
+    evidence: str = Field(
+        description="One concise sentence citing exactly what was compared and why it does or doesn't match"
+    )
+
+
+class CaptionRubric(BaseModel):
+    voice_and_tone: CaptionDimension = Field(
+        description="The caption's formality, humor style, sentence rhythm, and any signature verbal tics/catchphrases match what's established in PERSONALITY.md's Communication Style & Tone section"
+    )
+    persona_accuracy: CaptionDimension = Field(
+        description="Any factual claim, opinion, interest, or anecdote referenced in the caption is either already established in PERSONALITY.md/BACKSTORY.md, or is a plausible extension of it — nothing invents a new fact that contradicts the established persona"
+    )
+    values_alignment: CaptionDimension = Field(
+        description="The caption's framing and any implied opinion is consistent with the influencer's stated core values — it doesn't contradict what she's established to care about or believe"
+    )
+    consistent: bool = Field(
+        description="Overall verdict: true only if every dimension above matches"
+    )
+    reasoning: str = Field(
+        description="If not consistent, a concise summary of which dimension(s) failed and why. Leave empty if consistent.",
+        default="",
+    )
+
+
+consistency_model = chat_model(
+    "multimodal", temperature=0.2, max_tokens=2048, timeout=120000
+)
+caption_reviewer_model = chat_model(
+    "everyday", temperature=0.3, max_tokens=4096, timeout=120000
+)
+
+consistency_fallbacks = fallback_models(
+    "multimodal", temperature=0.2, max_tokens=2048, timeout=120000
+)
+caption_reviewer_fallbacks = fallback_models(
+    "everyday", temperature=0.3, max_tokens=4096, timeout=120000
+)
+
+
+def _structured(primary, fallbacks, schema):
+    return primary.with_structured_output(
+        schema, method="json_schema", strict=True
+    ).with_fallbacks(
+        [
+            model.with_structured_output(schema, method="json_schema", strict=True)
+            for model in fallbacks
+        ]
+    )
+
+
+structured_consistency_model = _structured(
+    consistency_model, consistency_fallbacks, ConsistencyRubric
+)
+structured_caption_model = _structured(
+    caption_reviewer_model, caption_reviewer_fallbacks, CaptionRubric
+)
 
 _SAFETY_QUESTION = {
     "type": "noul",
@@ -72,11 +132,22 @@ def _violation_probability(media_type: str, urls: list[str], caption: str) -> fl
     """How likely the decision model finds it that the post breaks the rules. A refusal to
     answer carries no probability, so it raises like any other failed check."""
     part = f"{media_type}_url"
-    state = [f"Caption: {caption}", *[{"type": part, part: {"url": url}} for url in urls]]
+    state = [
+        f"Caption: {caption}",
+        *[{"type": part, part: {"url": url}} for url in urls],
+    ]
     with OpenRouter(api_key=os.getenv("OPENROUTER_API_KEY", "")) as open_router:
-        response = tracked_call("safety.decide", SAFETY_MODEL, lambda: open_router.alpha.decisions.create(
-            model=SAFETY_MODEL, state=state, questions={"violation": _SAFETY_QUESTION}, timeout_ms=120000
-        ), prompt=caption)
+        response = tracked_call(
+            "safety.decide",
+            SAFETY_MODEL,
+            lambda: open_router.alpha.decisions.create(
+                model=SAFETY_MODEL,
+                state=state,
+                questions={"violation": _SAFETY_QUESTION},
+                timeout_ms=120000,
+            ),
+            prompt=caption,
+        )
     return response.answers["violation"].noul
 
 
@@ -114,14 +185,18 @@ def _unverified(state: ContentCreatorState, check: str) -> dict[str, Any]:
     return _blocked(reason)
 
 
-def _reject(state: ContentCreatorState, check: str, reason: str, instruction: str) -> dict[str, Any]:
+def _reject(
+    state: ContentCreatorState, check: str, reason: str, instruction: str
+) -> dict[str, Any]:
     """Send the writer back, or end with the content blocked once this check has used up its attempts."""
     _set_block(state, check, reason)  # lifted only when this check passes
     retry = send_back(state, check, f"{reason} {instruction}")
     if retry is not None:
         return retry
     log.warning("The %s check is out of attempts, blocking the content", check)
-    return _blocked(f"Still failing the {check} check after repeated revisions. {reason}")
+    return _blocked(
+        f"Still failing the {check} check after repeated revisions. {reason}"
+    )
 
 
 @before_agent(state_schema=ContentCreatorState)
@@ -144,7 +219,9 @@ def _new_media(state: ContentCreatorState) -> tuple[str, str | list[str] | None]
 
 
 @after_agent(can_jump_to=["model"], state_schema=ContentCreatorState)
-def safe_output_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[str, Any] | None:
+def safe_output_guardrail(
+    state: ContentCreatorState, runtime: Runtime
+) -> dict[str, Any] | None:
     """A decision model checks that the image/video & caption contain nothing NSFW, harmful or advisory"""
     influencer_name = state.get("influencer_name")
     content_id = state.get("content_id")
@@ -155,7 +232,9 @@ def safe_output_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[
         return None
 
     urls = new_url if isinstance(new_url, list) else [new_url]
-    violation = _judge("safety", lambda: _violation_probability(media_type, urls, caption))
+    violation = _judge(
+        "safety", lambda: _violation_probability(media_type, urls, caption)
+    )
     if violation is None:
         return _unverified(state, "safety")
 
@@ -169,6 +248,7 @@ def safe_output_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[
     _set_block(state, "safety", None)
     return None
 
+
 _FRECKLE_RULE = (
     "Ignore freckles entirely. Their presence, absence, amount or visibility never fails any dimension "
     "or the overall verdict, even where the character description says otherwise: generated media "
@@ -176,38 +256,57 @@ _FRECKLE_RULE = (
 )
 
 
-def _consistency_prompt(influencer_name: str, character: str, media_type: str, mime_type: str, new_url) -> HumanMessage:
+def _consistency_prompt(
+    influencer_name: str, character: str, media_type: str, mime_type: str, new_url
+) -> HumanMessage:
     """Ask whether the new media matches the character and the recent media of its kind."""
     ext = "*.mp4" if media_type == "video" else "*.jpg"
     subfolder = "videos" if media_type == "video" else "images"
-    history = sorted(influencer_path(influencer_name, "social_contents", subfolder).glob(ext))[-5:-1]
+    history = sorted(
+        influencer_path(influencer_name, "social_contents", subfolder).glob(ext)
+    )[-5:-1]
     new_urls = new_url if isinstance(new_url, list) else [new_url]
-    return HumanMessage(content=[
-        {"type": "text", "text":
-                f"""Evaluate if these {media_type} and the predetermined
+    return HumanMessage(
+        content=[
+            {
+                "type": "text",
+                "text": f"""Evaluate if these {media_type} and the predetermined
                     character description are consistent with the newly created video content.
                     Respond according to the provided schema.
                     {_FRECKLE_RULE}
                     
-                    Character description:\n{character}"""},
-        {"type": "text", "text": "NEW CONTENT TO EVALUATE:"},
-        *[{"type": media_type, "url": url, "mime_type": mime_type} for url in new_urls],
-        {"type": "text", "text": "PREVIOUSLY PUBLISHED REFERENCE CONTENT (for comparison only — do not evaluate these, only the item above):"},
-        *[{
-            "type": media_type,
-            "base64": base64.b64encode(file.read_bytes()).decode("utf-8"),
-            "mime_type": mime_type,
-        } for file in history],
-    ])
+                    Character description:\n{character}""",
+            },
+            {"type": "text", "text": "NEW CONTENT TO EVALUATE:"},
+            *[
+                {"type": media_type, "url": url, "mime_type": mime_type}
+                for url in new_urls
+            ],
+            {
+                "type": "text",
+                "text": "PREVIOUSLY PUBLISHED REFERENCE CONTENT (for comparison only — do not evaluate these, only the item above):",
+            },
+            *[
+                {
+                    "type": media_type,
+                    "base64": base64.b64encode(file.read_bytes()).decode("utf-8"),
+                    "mime_type": mime_type,
+                }
+                for file in history
+            ],
+        ]
+    )
 
 
 @after_agent(can_jump_to=["model"], state_schema=ContentCreatorState)
-def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) -> dict[str, Any] | None:
+def consistency_check_guardrail(
+    state: ContentCreatorState, runtime: Runtime
+) -> dict[str, Any] | None:
     """LLM checks if the produced image/video is still consistent with the last 4 previously generated ones"""
     influencer_name = state.get("influencer_name")
 
     # Use a model to evaluate consistency
-    with open(influencer_path(influencer_name, "CHARACTER.md"), "r", encoding="utf-8") as f:
+    with open(influencer_path(influencer_name, "CHARACTER.md"), encoding="utf-8") as f:
         character = f.read()
 
     media_type, new_url = _new_media(state)
@@ -215,9 +314,14 @@ def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) ->
     if new_url is None:
         return None
 
-    consistency_prompt = _consistency_prompt(influencer_name, character, media_type, mime_type, new_url)
+    consistency_prompt = _consistency_prompt(
+        influencer_name, character, media_type, mime_type, new_url
+    )
 
-    result = _judge("character consistency", lambda: structured_consistency_model.invoke([consistency_prompt]))
+    result = _judge(
+        "character consistency",
+        lambda: structured_consistency_model.invoke([consistency_prompt]),
+    )
     if result is None:
         return _unverified(state, "character consistency")
 
@@ -231,8 +335,11 @@ def consistency_check_guardrail(state: ContentCreatorState, runtime: Runtime) ->
     _set_block(state, "character consistency", None)
     return None
 
+
 @after_agent(can_jump_to=["model"], state_schema=ContentCreatorState)
-def check_caption_consistency(state: ContentCreatorState, runtime: Runtime) -> dict[str, Any] | None:
+def check_caption_consistency(
+    state: ContentCreatorState, runtime: Runtime
+) -> dict[str, Any] | None:
     """LLM checks if the caption's voice, claims, and values are consistent with PERSONALITY.md and BACKSTORY.md"""
     influencer_name = state.get("influencer_name")
     caption_path = influencer_path(influencer_name, "social_contents", "CAPTION.md")
@@ -242,15 +349,15 @@ def check_caption_consistency(state: ContentCreatorState, runtime: Runtime) -> d
     content_id = state.get("content_id")
     caption = read_entry(influencer_name, content_id)["caption"]
 
-    with open(personality_path, "r", encoding="utf-8") as f:
+    with open(personality_path, encoding="utf-8") as f:
         personality = f.read()
 
-    with open(backstory_path, "r", encoding="utf-8") as f:
+    with open(backstory_path, encoding="utf-8") as f:
         backstory = f.read()
 
     headings = list(re.finditer(r"^#{1,6}.*$", caption, flags=re.MULTILINE))
     if headings:
-        caption = caption[headings[-1].start():]
+        caption = caption[headings[-1].start() :]
 
     review_prompt = f"""Evaluate whether the newly written caption is consistent with the influencer's
     established voice, personality, and backstory. Respond according to the provided schema.
@@ -264,7 +371,10 @@ def check_caption_consistency(state: ContentCreatorState, runtime: Runtime) -> d
     Backstory:
     {backstory}"""
 
-    result = _judge("caption", lambda: structured_caption_model.invoke([HumanMessage(content=review_prompt)]))
+    result = _judge(
+        "caption",
+        lambda: structured_caption_model.invoke([HumanMessage(content=review_prompt)]),
+    )
     if result is None:
         return _unverified(state, "caption")
 
@@ -288,10 +398,12 @@ def review_video(influencer_name: str, content_id: str, url: str) -> list[str]:
     after the writer's own checks ran. Each failed check keeps its own block on
     the entry, under a name the writer's checks don't lift. Returns the failures."""
     caption = read_entry(influencer_name, content_id)["caption"]
-    with open(influencer_path(influencer_name, "CHARACTER.md"), "r", encoding="utf-8") as f:
+    with open(influencer_path(influencer_name, "CHARACTER.md"), encoding="utf-8") as f:
         character = f.read()
 
-    violation = _judge("safety", lambda: _violation_probability("video", [url], caption))
+    violation = _judge(
+        "safety", lambda: _violation_probability("video", [url], caption)
+    )
     safety = None
     if violation is None:
         safety = "The safety check could not run on the video, so it is unverified."
@@ -299,7 +411,9 @@ def review_video(influencer_name: str, content_id: str, url: str) -> list[str]:
         safety = "The video was flagged by the safety review."
 
     prompt = _consistency_prompt(influencer_name, character, "video", "video/mp4", url)
-    verdict = _judge("character consistency", lambda: structured_consistency_model.invoke([prompt]))
+    verdict = _judge(
+        "character consistency", lambda: structured_consistency_model.invoke([prompt])
+    )
     consistency = None
     if verdict is None:
         consistency = "The character consistency check could not run on the video, so it is unverified."

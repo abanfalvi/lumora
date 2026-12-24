@@ -1,4 +1,5 @@
 """Credential encryption at rest."""
+
 import pytest
 
 from src.connectors import crypto
